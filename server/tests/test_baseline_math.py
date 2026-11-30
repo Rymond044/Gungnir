@@ -91,7 +91,8 @@ def test_book_falls_back_to_pooled_history_without_borrowing_other_series(monkey
     ]
     monkeypatch.setattr(baselines, "load_hists", lambda *a: [(*r[:3], now, *r[3:]) for r in rows])
     monkeypatch.setattr(baselines, "capacities", lambda *a: {})
-    book = baselines.Book(None, None, p).at(now)
+    conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: (0,)))
+    book = baselines.Book(conn, SimpleNamespace(id=1), p).at(now)
     meta = frame.SeriesMeta(1, "cpu.user_ratio", "host")
     lookup = BookBaselines(book)
     median, mad, basis = lookup.lookup(meta, "backup", "eco/ac")

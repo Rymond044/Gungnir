@@ -67,11 +67,14 @@ def run(conn: psycopg.Connection, now: datetime | None = None) -> Report:
 def ensure_partitions(conn: psycopg.Connection, now: datetime) -> None:
     today = utc_day(now)
     last = today + timedelta(days=AHEAD_DAYS)
-    with conn.transaction():
-        for table in RAW_TABLES:
+    # Readers can visit processes before samples in one transaction. Never
+    # hold an exclusive samples lock while waiting for their process lock.
+    for table in RAW_TABLES:
+        with conn.transaction():
             conn.execute(
                 "SELECT ensure_daily_partitions(%s, %s, %s)", (table, today - timedelta(days=RAW_DAYS), last)
             )
+    with conn.transaction():
         rollup_first = today - timedelta(days=ROLLUP_DAYS)
         conn.execute("SELECT ensure_daily_partitions('samples_1m', %s, %s)", (rollup_first, last))
 
@@ -115,6 +118,17 @@ def expire(conn: psycopg.Connection, now: datetime, report: Report) -> None:
     today = utc_day(now)
     raw_first = today - timedelta(days=RAW_DAYS)
     with conn.transaction():
+        cutoff = midnight(today - timedelta(days=CONTEXT_DAYS))
+        conn.execute("DELETE FROM kept_ranges WHERE reason LIKE 'incident %%' AND until < %s", (cutoff,))
+        conn.execute(
+            "DELETE FROM samples_kept p USING series s WHERE s.id = p.series_id AND p.ts < %s"
+            " AND NOT EXISTS (SELECT 1 FROM kept_ranges k WHERE k.host_id = s.host_id"
+            " AND p.ts >= k.since AND p.ts < k.until AND k.reason NOT LIKE 'incident %%')",
+            (cutoff,),
+        )
+        conn.execute("DELETE FROM processes_kept WHERE ts < %s", (cutoff,))
+    # As with creation, finish one partitioned table before locking another.
+    with conn.transaction():
         for name, day in partitions(conn, "samples"):
             if day < raw_first:
                 cur = conn.execute(
@@ -126,12 +140,23 @@ def expire(conn: psycopg.Connection, now: datetime, report: Report) -> None:
                 )
                 report.kept_samples += cur.rowcount
                 drop(conn, name, report)
+    with conn.transaction():
         for name, day in partitions(conn, "process_samples"):
             if day < raw_first:
+                conn.execute(
+                    sql.SQL(
+                        "INSERT INTO processes_kept SELECT p.* FROM {} p WHERE p.ts >= %s AND EXISTS"
+                        " (SELECT 1 FROM kept_ranges k WHERE k.host_id = p.host_id"
+                        " AND p.ts >= k.since AND p.ts < k.until) ON CONFLICT DO NOTHING"
+                    ).format(sql.Identifier(name)),
+                    (cutoff,),
+                )
                 drop(conn, name, report)
+    with conn.transaction():
         for name, day in partitions(conn, "samples_1m"):
             if day < today - timedelta(days=ROLLUP_DAYS):
                 drop(conn, name, report)
+    with conn.transaction():
         cutoff = midnight(today - timedelta(days=CONTEXT_DAYS))
         conn.execute("DELETE FROM events WHERE ts < %s", (cutoff,))
         conn.execute("DELETE FROM facts WHERE ts < %s", (cutoff,))

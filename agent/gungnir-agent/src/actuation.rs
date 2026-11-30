@@ -3,7 +3,6 @@
 //! log entries go out in the header of the next one, and the agent moves past
 //! them only once the server accepted that batch.
 
-use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -13,7 +12,6 @@ use log::warn;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::clock;
 use crate::collectors::groups_named;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -50,33 +48,26 @@ pub struct Actuation {
     cgroup_root: PathBuf,
     /// The last log number the server accepted.
     delivered: u64,
-    /// Refusals the agent makes itself when the actuator cannot be reached.
-    own: Vec<Value>,
-    refused: HashSet<u64>,
     unreachable: bool,
 }
 
 impl Actuation {
     pub fn new(socket: Option<PathBuf>, cgroup_root: PathBuf) -> Self {
-        Self {
-            socket,
-            cgroup_root,
-            delivered: 0,
-            own: Vec::new(),
-            refused: HashSet::new(),
-            unreachable: false,
-        }
+        Self { socket, cgroup_root, delivered: 0, unreachable: false }
     }
 
-    /// What the server has not heard yet: the agent's own refusals and the
-    /// actuator's log past the last delivered number.
+    /// The actuator log past the last durably delivered number.
     pub fn pending(&mut self) -> Vec<Value> {
-        let mut out = self.own.clone();
+        let mut out = Vec::new();
         if self.socket.is_some()
             && let Ok(answer) = self.request(&json!({ "op": "log", "after": self.delivered }))
-            && let Some(Value::Array(entries)) = answer.get("entries")
         {
-            out.extend(entries.iter().cloned());
+            if answer.get("ok") == Some(&Value::Bool(false)) {
+                warn!("actuator log cannot be acknowledged: {}", answer["error"]);
+            }
+            if let Some(Value::Array(entries)) = answer.get("entries") {
+                out.extend(entries.iter().cloned());
+            }
         }
         out
     }
@@ -86,7 +77,6 @@ impl Actuation {
         if let Some(seq) = sent.iter().filter_map(|v| v.get("seq").and_then(Value::as_u64)).max() {
             self.delivered = self.delivered.max(seq);
         }
-        self.own.retain(|v| !sent.contains(v));
     }
 
     pub fn run(&mut self, commands: Vec<Command>) {
@@ -114,16 +104,9 @@ impl Actuation {
                     }
                 }
                 Err(reason) => {
-                    // A revert or keep is asked again; the actuator's own timer
-                    // runs meanwhile. An apply that cannot be delivered is refused.
-                    if c.op == Op::Apply && self.refused.insert(c.id) {
-                        self.own.push(json!({
-                            "id": c.id,
-                            "at": clock::now_ms(),
-                            "event": "refused",
-                            "reason": format!("the agent cannot reach the actuator: {reason}"),
-                        }));
-                    }
+                    // A socket error may follow execution; only an actuator log
+                    // entry can establish refusal or completion.
+                    warn!("actuator command {} awaits a confirmed result: {reason}", c.id);
                 }
             }
         }
@@ -161,7 +144,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_apply_the_actuator_cannot_get_is_refused_once_until_delivered() {
+    fn a_socket_error_is_not_a_confirmed_refusal() {
         let mut a = Actuation::new(Some("/nonexistent/actuator.sock".into()), "/nonexistent".into());
         let apply = || Command {
             id: 5,
@@ -175,8 +158,7 @@ mod tests {
         };
         a.run(vec![apply(), apply()]);
         let sent = a.pending();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["event"], "refused");
+        assert!(sent.is_empty());
         a.delivered(&sent);
         assert!(a.pending().is_empty());
     }

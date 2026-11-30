@@ -17,12 +17,13 @@ from datetime import datetime, timedelta
 import psycopg
 from psycopg.types.json import Jsonb
 
-from gungnir_server import frame, gather
+from gungnir_server import frame, gather, telemetry
 from gungnir_server.base import Base
 from gungnir_server.evidence import Record, inside, is_host_waiting
 from gungnir_server.hosts import Host
 from gungnir_server.inference import MATCHED, InferenceEngine
 from gungnir_server.ingest import ActionEntry
+from gungnir_server.pagination import Page, clamp_offset
 from gungnir_server.params import Params
 
 log = logging.getLogger(__name__)
@@ -32,7 +33,7 @@ log = logging.getLogger(__name__)
 READS_ITSELF = {"memory_high", "cpu_weight"}
 # Harm in this long before the action and at the end of its window counts.
 TAIL = timedelta(seconds=30)
-# A queued action the host has not answered for this long is given up.
+# A queued action unanswered this long is cancelled, pending actuator acknowledgement.
 UNANSWERED = timedelta(minutes=5)
 
 
@@ -45,13 +46,22 @@ def queue(
 ) -> int:
     """The action of a proposal the operator confirmed, in the same
     transaction as the decision."""
+    # The host row serializes admission across proposals and browser sessions.
+    conn.execute("SELECT id FROM hosts WHERE id = %s FOR UPDATE", (host.id,))
+    busy = conn.execute(
+        "SELECT id FROM actions WHERE host_id = %s"
+        " AND (state IN ('queued', 'applied') OR asked IS NOT NULL) LIMIT 1",
+        (host.id,),
+    ).fetchone()
+    if busy:
+        raise Refused(f"action {busy[0]} must finish before another action is confirmed")
     row = conn.execute(
         "SELECT pr.action, pr.target, pr.parameter, pr.rollback_after, h.cause FROM proposals pr"
         " JOIN hypotheses h ON h.id = pr.hypothesis_id WHERE pr.id = %s",
         (proposal_id,),
     ).fetchone()
     assert row is not None
-    action, target, parameter, rollback_after, cause = row
+    action, target, parameter, rollback_after, _cause = row
     value, share = parameter.get("value"), parameter.get("share")
     if value is None and action not in READS_ITSELF:
         raise Refused("the culprit's use is not known, there is nothing to compute the limit from")
@@ -67,7 +77,7 @@ def queue(
             value,
             None if value is not None else share,
             rollback_after,
-            verify_after(base, p, cause),
+            effect_after(action),
             by,
             now,
         ),
@@ -76,13 +86,10 @@ def queue(
     return action_id
 
 
-def verify_after(base: Base, p: Params, cause: str) -> timedelta:
-    """The longest window of the cause's rule, the longest a symptom of it
-    may follow its leading one, between `verify_min` and `verify_max`
-    (ADR 0063)."""
-    rule = base.rules.get(cause)
-    longest = max((m.window[1] for m in rule.symptoms if m.window), default=0) if rule else 0
-    return min(p.verify_max, max(p.verify_min, timedelta(seconds=longest)))
+def effect_after(action: str) -> timedelta:
+    """Settling time of the intervention, independent of diagnostic lag windows."""
+    seconds = {"cpu_weight": 60, "cpu_max": 60, "memory_high": 120}
+    return timedelta(seconds=seconds.get(action, 90))
 
 
 def note(conn: psycopg.Connection, action_id: int, at: datetime, event: str, by: str, detail: dict) -> None:
@@ -98,9 +105,9 @@ def note(conn: psycopg.Connection, action_id: int, at: datetime, event: str, by:
 def commands(conn: psycopg.Connection, host: Host, now: datetime) -> list[dict]:
     """What the host's actuator should still do, repeated until it answers."""
     conn.execute(
-        "UPDATE actions SET state = 'refused', reason = 'the host did not answer', ended_at = %s"
+        "UPDATE actions SET asked = 'revert', asked_reason = 'the host did not answer'"
         " WHERE host_id = %s AND state = 'queued' AND confirmed_at < %s",
-        (now, host.id, now - UNANSWERED),
+        (host.id, now - UNANSWERED),
     )
     out = []
     for action_id, action, target, value, share, revert_after, state, asked, asked_reason in conn.execute(
@@ -109,7 +116,9 @@ def commands(conn: psycopg.Connection, host: Host, now: datetime) -> list[dict]:
         " AND (state IN ('queued', 'applied', 'kept') OR asked = 'revert') ORDER BY id",
         (host.id,),
     ).fetchall():
-        if state == "queued":
+        if asked == "revert":
+            out.append({"id": action_id, "op": "revert", "reason": asked_reason or ""})
+        elif state == "queued":
             out.append(
                 {
                     "id": action_id,
@@ -121,8 +130,6 @@ def commands(conn: psycopg.Connection, host: Host, now: datetime) -> list[dict]:
                     "revert_after_s": revert_after,
                 }
             )
-        elif asked == "revert":
-            out.append({"id": action_id, "op": "revert", "reason": asked_reason or ""})
         elif asked == "keep" and state == "applied":
             out.append({"id": action_id, "op": "keep"})
     return out
@@ -162,9 +169,13 @@ def record(conn: psycopg.Connection, host: Host, entries: list[ActionEntry]) -> 
             )
             note(conn, e.id, at, "refused", "actuator", detail)
         elif e.event == "kept" and state == "applied":
-            conn.execute("UPDATE actions SET state = 'kept', asked = NULL WHERE id = %s", (e.id,))
+            conn.execute(
+                "UPDATE actions SET state = 'kept', asked = CASE WHEN asked = 'keep' THEN NULL"
+                " ELSE asked END WHERE id = %s",
+                (e.id,),
+            )
             note(conn, e.id, at, "kept", "actuator", detail)
-        elif e.event == "reverted" and state in ("applied", "kept", "refused"):
+        elif e.event == "reverted" and state in ("queued", "applied", "kept", "refused"):
             conn.execute(
                 "UPDATE actions SET state = 'reverted', reason = %s, ended_at = %s, asked = NULL"
                 " WHERE id = %s",
@@ -187,8 +198,8 @@ def ask(conn: psycopg.Connection, host: Host, action_id: int, op: str, by: str, 
         raise Refused(f"no action {action_id}")
     state, outcome, asked = row
     if op == "revert":
-        if state not in ("applied", "kept"):
-            raise Refused("only an applied action can be reverted")
+        if state not in ("queued", "applied", "kept"):
+            raise Refused("only a queued or applied action can be reverted")
         reason = f"reverted by {by}"
     elif op == "keep":
         if asked == "revert":
@@ -220,30 +231,84 @@ class Verifier:
         row = conn.execute("SELECT at FROM detection_state WHERE host_id = %s", (host.id,)).fetchone()
         if row is None:
             return
+        ready = row[0]
+        early = conn.execute(
+            "SELECT id, target, applied_at FROM actions WHERE host_id = %s AND state = 'applied'"
+            " AND early_at IS NULL AND applied_at + interval '1 minute' <= %s",
+            (host.id, ready),
+        ).fetchall()
+        for action_id, target, applied in early:
+            end = applied + timedelta(minutes=1)
+            outcome, detail = self.judge(conn, host, target, applied, end, p)
+            conn.execute(
+                "UPDATE actions SET early_outcome = %s, early_at = %s WHERE id = %s",
+                (outcome, end, action_id),
+            )
+            note(conn, action_id, end, "early assessment", "server", detail)
         due = conn.execute(
             "SELECT id, target, applied_at, applied_at + verify_after FROM actions WHERE host_id = %s"
             " AND applied_at IS NOT NULL AND verified_at IS NULL AND applied_at + verify_after <= %s"
-            # Reverted before its window ended, there is nothing to judge it by.
             " AND (ended_at IS NULL OR ended_at >= applied_at + verify_after) ORDER BY id",
-            (host.id, row[0]),
+            (host.id, ready),
         ).fetchall()
         for action_id, target, applied, end in due:
-            before = self.hurt(conn, host, target, applied - TAIL, applied)
-            after = self.hurt(conn, host, target, end - TAIL, end)
-            outcome = "failed" if after else "worked" if before else "nothing_to_judge"
+            outcome, detail = self.judge(conn, host, target, applied, end, p)
             conn.execute(
                 "UPDATE actions SET outcome = %s, verified_at = %s WHERE id = %s", (outcome, end, action_id)
             )
-            if outcome == "failed":
+            if outcome in ("failed", "insufficient_data"):
                 conn.execute(
-                    "UPDATE actions SET asked = 'revert', asked_reason = 'verification failed'"
+                    "UPDATE actions SET asked = 'revert', asked_reason = %s"
                     " WHERE id = %s AND state IN ('applied', 'kept')",
-                    (action_id,),
+                    (
+                        "verification failed"
+                        if outcome == "failed"
+                        else "verification has insufficient data",
+                        action_id,
+                    ),
                 )
-            detail = {"outcome": outcome, "before": before, "after": after}
             note(conn, action_id, end, "verified", "server", detail)
             conn.commit()
             log.info("action %d on %s: %s", action_id, host.name, outcome)
+
+    def judge(self, conn, host, target, applied, end, p):
+        before = self.hurt(conn, host, target, applied - TAIL, applied)
+        after = self.hurt(conn, host, target, end - TAIL, end)
+        # Sparse counters cannot prove a healthy victim. PSI zeros are now sent
+        # explicitly; historical missing observations remain unknown.
+        keys = set(before) | set(after)
+        if not keys:
+            keys = {"cpu.user_ratio@host"}
+        missing = []
+        for key in sorted(keys):
+            signal, entity = key.split("@", 1)
+            for label, start, finish in (("before", applied - TAIL, applied), ("after", end - TAIL, end)):
+                row = conn.execute(
+                    "SELECT count(DISTINCT r.ts), min(r.ts), max(r.ts) FROM "
+                    + telemetry.RAW_SAMPLES
+                    + " r JOIN series s ON s.id = r.series_id"
+                    " WHERE s.host_id = %s AND s.signal = %s AND s.entity = %s"
+                    " AND r.ts >= %s AND r.ts < %s",
+                    (host.id, signal, entity, start, finish),
+                ).fetchone()
+                expected = TAIL.total_seconds() / p.step_s
+                if (
+                    row[0] < max(2, expected * 0.8)
+                    or row[1] is None
+                    or (row[1] - start).total_seconds() > p.step_s * 2
+                    or (finish - row[2]).total_seconds() > p.step_s * 2
+                ):
+                    missing.append(f"{label}:{key}")
+        outcome = (
+            "insufficient_data"
+            if missing
+            else "failed"
+            if after
+            else "worked"
+            if before
+            else "nothing_to_judge"
+        )
+        return outcome, {"outcome": outcome, "before": before, "after": after, "missing": missing}
 
     def hurt(
         self, conn: psycopg.Connection, host: Host, target: str, since: datetime, until: datetime
@@ -303,6 +368,8 @@ class ActionRow:
     ended_at: datetime | None
     # When the actuator's timer undoes it, while it is applied and not kept.
     revert_at: datetime | None
+    early_outcome: str | None
+    early_at: datetime | None
     log: list[LogRow]
 
 
@@ -310,22 +377,37 @@ COLUMNS = (
     "SELECT a.id, a.proposal_id, pr.incident_id, h.cause, a.action, a.target, a.value, a.share,"
     " extract(epoch FROM a.revert_after)::float, extract(epoch FROM a.verify_after)::float, a.state,"
     " a.outcome, a.files, a.reason, a.asked, a.confirmed_by, a.confirmed_at, a.applied_at, a.verified_at,"
-    " a.ended_at, CASE WHEN a.state = 'applied' THEN a.applied_at + a.revert_after END"
+    " a.ended_at, CASE WHEN a.state = 'applied' THEN a.applied_at + a.revert_after END,"
+    " a.early_outcome, a.early_at"
     " FROM actions a JOIN proposals pr ON pr.id = a.proposal_id JOIN hypotheses h ON h.id = pr.hypothesis_id"
 )
 
 
 def history(
-    conn: psycopg.Connection, host: Host, since: datetime, until: datetime, limit: int = 500
-) -> list[ActionRow]:
+    conn: psycopg.Connection,
+    host: Host,
+    since: datetime,
+    until: datetime,
+    limit: int = 500,
+    offset: int = 0,
+    paginated: bool = False,
+) -> list[ActionRow] | Page[ActionRow]:
     """Actions confirmed in the interval or still live, newest first."""
+    where = (
+        " WHERE a.host_id = %s AND ((a.confirmed_at >= %s AND a.confirmed_at < %s)"
+        " OR a.state IN ('queued', 'applied', 'kept') OR a.asked IS NOT NULL)"
+    )
+    values = (host.id, since, until)
+    total = 0
+    if paginated:
+        total = conn.execute("SELECT count(*) FROM actions a" + where, values).fetchone()[0]
+        offset = clamp_offset(total, offset, limit)
     rows = conn.execute(
-        COLUMNS + " WHERE a.host_id = %s"
-        " AND (a.confirmed_at >= %s OR a.state IN ('queued', 'applied', 'kept'))"
-        " AND a.confirmed_at < %s ORDER BY a.confirmed_at DESC LIMIT %s",
-        (host.id, since, until, limit),
+        COLUMNS + where + " ORDER BY a.confirmed_at DESC, a.id DESC LIMIT %s OFFSET %s",
+        (*values, limit, offset),
     ).fetchall()
-    return _with_log(conn, rows)
+    found = _with_log(conn, rows)
+    return Page(found, total, offset, limit) if paginated else found
 
 
 def for_incident(conn: psycopg.Connection, host: Host, incident_id: int) -> list[ActionRow]:

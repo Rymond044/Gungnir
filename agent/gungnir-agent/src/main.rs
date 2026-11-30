@@ -6,6 +6,7 @@ mod buffer;
 mod clock;
 mod collectors;
 mod config;
+mod control;
 mod spool;
 mod transport;
 
@@ -118,6 +119,8 @@ fn run(args: Args) -> Result<(), String> {
         warn!("no state directory, buffering in memory only");
     }
 
+    let control_threads = control::start(&config, &token, Arc::clone(&stop));
+
     let mut agent = Agent {
         sources: probed.sources,
         failing: Vec::new(),
@@ -179,6 +182,9 @@ fn run(args: Args) -> Result<(), String> {
     if !agent.buffer.is_empty() && matches!(agent.send(), Delivery::Failed) {
         agent.spill(0);
     }
+    for worker in control_threads {
+        let _ = worker.join();
+    }
     Ok(())
 }
 
@@ -225,7 +231,13 @@ impl Agent {
         }
         data.readings.retain(|r| r.value.is_finite());
         if !data.is_empty() {
-            self.buffer.push(Tick { ts, data });
+            let tick = Tick { ts, data };
+            if tick.rows() > self.max_batch {
+                warn!("collection tick exceeds batch limit; dropping {} rows", tick.rows());
+                self.buffer.add_dropped(tick.rows() as u64);
+            } else {
+                self.buffer.push(tick);
+            }
         }
     }
 
@@ -268,6 +280,11 @@ impl Agent {
             self.transport.send(&batch(&self.info, self.seq, &self.statuses, dropped, &actions, body));
         match outcome {
             Outcome::Accepted(commands) => {
+                for tick in self.buffer.head(self.max_batch) {
+                    if let Err(err) = tick.checkpoint() {
+                        warn!("cannot checkpoint delivered journal: {err}");
+                    }
+                }
                 self.buffer.consume(ticks);
                 self.actuation.delivered(&actions);
                 self.actuation.run(commands);
@@ -328,6 +345,11 @@ impl Agent {
                 .and_then(|bytes| spool.put(&bytes, rows));
             match written {
                 Ok(dropped) => {
+                    for tick in self.buffer.head(self.max_batch) {
+                        if let Err(err) = tick.checkpoint() {
+                            warn!("cannot checkpoint spooled journal: {err}");
+                        }
+                    }
                     self.buffer.consume(n);
                     self.buffer.add_dropped(dropped);
                 }

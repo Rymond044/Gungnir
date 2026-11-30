@@ -261,7 +261,9 @@ def processes_at(conn: psycopg.Connection, host: Host, at: datetime) -> list[Pro
     """The latest process snapshot taken at or before `at`."""
     rows = conn.execute(
         "SELECT ts, pid, ppid, pgid, comm, state, threads, cpu_cores, rss_bytes, cgroup, unit"
-        " FROM process_samples WHERE host_id = %(h)s AND ts = (SELECT max(ts) FROM process_samples"
+        " FROM (SELECT * FROM process_samples UNION SELECT * FROM processes_kept) p WHERE"
+        " host_id = %(h)s AND ts = (SELECT max(ts) FROM (SELECT * FROM process_samples UNION"
+        " SELECT * FROM processes_kept) q"
         "  WHERE host_id = %(h)s AND ts <= %(at)s AND ts > %(at)s - interval '1 minute')"
         " ORDER BY cpu_cores DESC, rss_bytes DESC",
         {"h": host.id, "at": at},

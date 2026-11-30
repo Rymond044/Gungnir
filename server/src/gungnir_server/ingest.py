@@ -18,7 +18,7 @@ MAX_SAMPLES = 10_000
 MAX_CONTEXT_ROWS = 5_000
 
 Ms = Annotated[int, Field(ge=0, description="milliseconds since the Unix epoch")]
-Name = Annotated[str, Field(min_length=1, max_length=255)]
+Name = Annotated[str, Field(min_length=1, max_length=4096)]
 
 
 class Strict(BaseModel):
@@ -50,7 +50,7 @@ class Process(Strict):
     threads: Annotated[int, Field(ge=0)]
     cpu_cores: Annotated[float, Field(ge=0, allow_inf_nan=False)]
     rss_bytes: Annotated[int, Field(ge=0)]
-    cgroup: Annotated[str | None, Field(max_length=1024)] = None
+    cgroup: Annotated[str | None, Field(max_length=4096)] = None
     unit: Annotated[str | None, Field(max_length=255)] = None
 
 
@@ -81,7 +81,8 @@ class AgentInfo(Strict):
 
 
 class FileChange(Strict):
-    group: Annotated[str, Field(max_length=1024)]
+    group: Annotated[str, Field(max_length=4096)]
+    inode: Annotated[int | None, Field(ge=0)] = None
     file: Annotated[str, Field(max_length=64)]
     key: Annotated[str | None, Field(max_length=64)] = None
     before: Annotated[str, Field(max_length=255)]

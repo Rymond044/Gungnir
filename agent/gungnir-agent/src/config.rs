@@ -43,7 +43,7 @@ impl Default for Config {
             server_url: "http://127.0.0.1:8080".into(),
             token_file: None,
             sample_interval_secs: 5,
-            send_interval_secs: 10,
+            send_interval_secs: 5,
             buffer_capacity: 50_000,
             max_batch: 5_000,
             state_dir: None,

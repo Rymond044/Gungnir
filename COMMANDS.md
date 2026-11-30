@@ -21,7 +21,8 @@ Commands that write files on the host (`workload assign`, `evaluate --out`, `smd
 | New server version after a code change | `dc up -d --build server` (migrations apply at start; the agent spools meanwhile) |
 | New interface version | `dc up -d --build web` |
 | Server logs | `dc logs -f server \| grep -v ingest` |
-| New agent and actuator version | `(cd agent && cargo build --release) && (cd deploy/agent && sudo ./install.sh)` |
+| Upgrade installed agent and actuator | `(cd agent && cargo build --release -j 2) && sudo sh deploy/agent/upgrade.sh` |
+| First agent and actuator installation | `(cd agent && cargo build --release -j 2) && (cd deploy/agent && sudo ./install.sh TOKEN_FILE)` |
 | Agent logs | `journalctl -u gungnir-agent -f` |
 | Actuator logs: every change, refusal and rollback | `journalctl -u gungnir-actuator -f` |
 | What the agent sees | `gungnir-agent --probe` |
@@ -44,7 +45,7 @@ server status laptop --groups          # also control group series
 server workload show laptop            # class changes of the last 24 h, and a class still pending
 server anomalies laptop                # live records of the last 24 h
 server anomalies laptop --open         # records still open
-dc exec db psql -U gungnir -c "SELECT now() - at AS behind FROM detection_state"   # detection lag, about 20-30 s
+dc exec db psql -U gungnir -c "SELECT now() - at AS behind FROM detection_state"   # processing lag; inspect sample freshness separately
 ```
 
 Interface: http://127.0.0.1:3000 (overview, incidents, actions, anomalies, audit, knowledge base). API in the browser: http://127.0.0.1:8080/docs; every endpoint but ingest and login needs a session (ADR 0064).

@@ -164,18 +164,15 @@ class Params:
     # (ADR 0007).
     proposal_basis: timedelta = timedelta(minutes=1)
     rollback_after: timedelta = timedelta(minutes=30)
-    # Verification (ADR 0063): an action is judged after the longest window of
-    # its hypothesis's rule, and never sooner than verify_min. A rule's window
-    # says how long its symptoms may follow the leading one (12 h for a leak),
-    # not how soon a limit acts, which is minutes; verify_max keeps the
-    # judgement well before the rollback.
+    # Legacy tuning retained for old parameter files; new actions use effect windows (ADR 0072).
     verify_min: timedelta = timedelta(minutes=1)
     verify_max: timedelta = timedelta(minutes=10)
 
     # Detection loop.
     detect_every: timedelta = timedelta(seconds=10)
-    # Batches arrive every 10 s; ticks younger than this may be incomplete.
-    detect_settle: timedelta = timedelta(seconds=20)
+    # Each batch commits whole collection ticks. Keep one sampling interval
+    # for scheduling jitter; committed ingest wakes processing immediately.
+    detect_settle: timedelta = timedelta(seconds=5)
 
 
 def load(path: str | Path | None = None) -> Params:

@@ -21,7 +21,6 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::Instant;
 
-use log::warn;
 use serde::Serialize;
 
 use super::{Collected, Roots, Source, invalid, read_trimmed};
@@ -163,7 +162,23 @@ pub fn open_journalctl(roots: &Roots, _now: Instant) -> io::Result<Box<dyn Sourc
         return Err(invalid("journalctl shows no kernel messages; is the agent in group systemd-journal?"));
     }
     let cursor_file = roots.state.as_ref().map(|dir| dir.join("journal.cursor"));
-    let cursor = cursor_file.as_deref().and_then(|f| read_trimmed(f).ok()).filter(|c| !c.is_empty());
+    let mut cursor = cursor_file.as_deref().and_then(|f| read_trimmed(f).ok()).filter(|c| !c.is_empty());
+    if cursor.is_none() {
+        // Establish the initial bookmark before following: otherwise a crash
+        // before the first delivery would start from "now" and lose that event.
+        let latest = journalctl().arg("--lines=1").output()?;
+        cursor = String::from_utf8_lossy(&latest.stdout).lines().find_map(parse_entry).map(|(c, _)| c);
+        if let (Some(path), Some(position)) = (&cursor_file, &cursor) {
+            use std::io::Write;
+            std::fs::create_dir_all(path.parent().expect("cursor directory"))?;
+            let tmp = path.with_extension("tmp");
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(position.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, path)?;
+            std::fs::File::open(path.parent().expect("cursor directory"))?.sync_all()?;
+        }
+    }
     let (child, rx) = spawn(cursor.as_deref())?;
     Ok(Box::new(Journalctl { cursor_file, cursor, child, rx }))
 }
@@ -192,16 +207,6 @@ fn spawn(cursor: Option<&str>) -> io::Result<(Child, Receiver<Item>)> {
     Ok((child, rx))
 }
 
-impl Journalctl {
-    fn save_cursor(&self) {
-        let (Some(file), Some(cursor)) = (&self.cursor_file, &self.cursor) else { return };
-        let tmp = file.with_extension("tmp");
-        if let Err(err) = std::fs::write(&tmp, cursor).and_then(|()| std::fs::rename(&tmp, file)) {
-            warn!("{}: cannot save journal position: {err}", file.display());
-        }
-    }
-}
-
 impl Source for Journalctl {
     fn origin(&self) -> String {
         "journalctl".to_owned()
@@ -221,13 +226,17 @@ impl Source for Journalctl {
                     // report this round as failed so the outage is logged.
                     let status = self.child.wait().map(|s| s.to_string()).unwrap_or_default();
                     (self.child, self.rx) = spawn(self.cursor.as_deref())?;
-                    self.save_cursor();
+                    if let (Some(file), Some(cursor)) = (&self.cursor_file, &self.cursor) {
+                        out.checkpoints.push((file.clone(), cursor.clone()));
+                    }
                     return Err(invalid(format!("journalctl exited ({status}), restarted")));
                 }
             }
         }
-        if self.cursor != before {
-            self.save_cursor();
+        if self.cursor != before
+            && let (Some(file), Some(cursor)) = (&self.cursor_file, &self.cursor)
+        {
+            out.checkpoints.push((file.clone(), cursor.clone()));
         }
         Ok(())
     }

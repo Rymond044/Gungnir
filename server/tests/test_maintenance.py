@@ -1,4 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from time import monotonic, sleep
+
+import psycopg
+import pytest
 
 from gungnir_server import maintenance
 from tests.test_ingest_api import auth
@@ -52,3 +57,36 @@ def test_expired_partitions_go_but_kept_ranges_stay(client, token, pool):
         assert report.dropped_partitions >= 2
         assert conn.execute("SELECT count(*) FROM samples").fetchone() == (0,)
         assert conn.execute("SELECT count(*) FROM samples_1m").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("operation", ["create", "expire"])
+def test_partition_maintenance_does_not_deadlock_with_pipeline_reads(conn, database_url, operation):
+    # The classifier reads processes, then baseline building reads samples in
+    # the same transaction. Maintenance must release samples before waiting
+    # for the classifier's process table lock.
+    conn.commit()
+    later = datetime.now(UTC) + timedelta(days=maintenance.RAW_DAYS + 2)
+    with (
+        psycopg.connect(database_url, autocommit=True) as observer,
+        psycopg.connect(database_url) as ddl,
+        ThreadPoolExecutor(max_workers=1) as executor,
+    ):
+        ddl_pid = ddl.info.backend_pid
+        conn.execute("SELECT min(ts) FROM process_samples").fetchone()
+        if operation == "create":
+            pending = executor.submit(maintenance.ensure_partitions, ddl, later)
+        else:
+            pending = executor.submit(maintenance.expire, ddl, later, maintenance.Report())
+        try:
+            deadline = monotonic() + 5
+            while not observer.execute(
+                "SELECT %s = ANY(pg_blocking_pids(%s))", (conn.info.backend_pid, ddl_pid)
+            ).fetchone()[0]:
+                assert not pending.done(), "partition creation did not wait for the reader"
+                assert monotonic() < deadline, "partition creation did not reach process_samples"
+                sleep(0.01)
+            conn.execute("SET LOCAL statement_timeout = '3s'")
+            conn.execute("SELECT min(ts) FROM samples").fetchone()
+        finally:
+            conn.rollback()
+        pending.result(timeout=5)

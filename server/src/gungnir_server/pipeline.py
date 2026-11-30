@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 import psycopg
 from psycopg_pool import ConnectionPool
 
-from gungnir_server import baselines, params, workload
+from gungnir_server import baselines, control, params, workload
 from gungnir_server.db import database_url
 from gungnir_server.detection.runner import Runner
 from gungnir_server.hosts import Host
@@ -76,6 +76,7 @@ class Worker:
         self._params = params.load()
         self._stages = [*(stages or [run_host, Detection(pool.conninfo)]), *(after or [])]
         self._stop = threading.Event()
+        self._wake = threading.Event()
         self._thread = threading.Thread(target=self._loop, name="pipeline", daemon=True)
 
     def start(self) -> None:
@@ -83,10 +84,18 @@ class Worker:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
         self._thread.join(timeout=30)
 
+    def wake(self) -> None:
+        self._wake.set()
+
     def _loop(self) -> None:
-        while not self._stop.wait(self._params.detect_every.total_seconds()):
+        while not self._stop.is_set():
+            self._wake.wait(self._params.detect_every.total_seconds())
+            self._wake.clear()
+            if self._stop.is_set():
+                break
             try:
                 with self._pool.connection() as conn:
                     hosts = all_hosts(conn)
@@ -100,3 +109,4 @@ class Worker:
                             stage(conn, host, self._params, datetime.now(UTC))
                     except Exception:
                         log.exception("pipeline stage %s failed for %s", stage.__name__, host.name)
+                control.notify()

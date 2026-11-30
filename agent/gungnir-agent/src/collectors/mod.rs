@@ -96,6 +96,8 @@ pub struct Collected {
     pub facts: Vec<Fact>,
     pub processes: Vec<Process>,
     pub events: Vec<Event>,
+    /// Saved only after these events reached the server or durable spool.
+    pub checkpoints: Vec<(PathBuf, String)>,
 }
 
 impl Collected {

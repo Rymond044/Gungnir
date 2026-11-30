@@ -69,7 +69,14 @@ def parse(lines: Iterable[str]) -> list[PhaseLabel]:
 
 def import_phases(conn: psycopg.Connection, host: Host, phases: list[PhaseLabel], tail: timedelta) -> int:
     with conn.transaction():
+        affected = [from_ms(p.start_ms) for p in phases]
         for p in phases:
+            old = conn.execute(
+                "SELECT since FROM labeled_runs WHERE host_id = %s AND run = %s AND phase = %s",
+                (host.id, p.run, p.phase),
+            ).fetchone()
+            if old:
+                affected.append(old[0])
             conn.execute(
                 "INSERT INTO labeled_runs (host_id, run, kind, phase, since, until, normal, expected,"
                 " scope, command, cause, harm) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -100,6 +107,12 @@ def import_phases(conn: psycopg.Connection, host: Host, phases: list[PhaseLabel]
                 " SELECT host_id, min(since), max(until) + %s, %s FROM labeled_runs"
                 " WHERE host_id = %s AND run = %s GROUP BY host_id",
                 (tail, reason, host.id, run),
+            )
+        if affected:
+            first = min(affected).replace(minute=0, second=0, microsecond=0)
+            conn.execute(
+                "UPDATE histogram_state SET next_hour = least(next_hour, %s) WHERE host_id = %s",
+                (first, host.id),
             )
     return len(phases)
 

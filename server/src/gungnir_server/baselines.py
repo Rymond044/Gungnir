@@ -147,6 +147,11 @@ def build_hour(conn: psycopg.Connection, host: Host, hour: datetime, params: Par
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 [(sid, cls, power, hour, k, c) for sid, cls, power, k, c in rows],
             )
+        conn.execute(
+            "INSERT INTO baseline_versions (host_id, revision) VALUES (%s, 1)"
+            " ON CONFLICT (host_id) DO UPDATE SET revision = baseline_versions.revision + 1",
+            (host.id,),
+        )
     return len(rows)
 
 
@@ -257,6 +262,7 @@ class Book:
 
     def __init__(self, conn: psycopg.Connection, host: Host, params: Params, per_class: bool = True) -> None:
         self.conn, self.host, self.params, self.per_class = conn, host, params, per_class
+        self.revision: int | None = None
         self.version: datetime | None = None
         self.baselines: dict[tuple[int, str], Baseline] = {}
         self.capacity: dict[tuple[str, str], float] = {}
@@ -266,8 +272,16 @@ class Book:
 
     def at(self, t: datetime) -> "Book":
         version = floor_hour(t)
+        row = self.conn.execute(
+            "SELECT revision FROM baseline_versions WHERE host_id = %s", (self.host.id,)
+        ).fetchone()
+        revision = row[0] if row else 0
+        if revision != self.revision or (self.version is not None and version < self.version):
+            self._hours.clear()
+            self.version = None
         if version == self.version:
             return self
+        self.revision = revision
         first = version - timedelta(days=self.params.baseline_days)
         for hour in [h for h in self._hours if h < first]:
             del self._hours[hour]

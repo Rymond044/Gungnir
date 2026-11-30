@@ -11,7 +11,7 @@ from gungnir_server.db import open_pool
 
 # Server of `deploy/compose.yaml`; tests use their own database on it.
 ADMIN_URL = os.environ.get("GUNGNIR_TEST_ADMIN_URL", "postgresql://gungnir:gungnir@localhost:5432/gungnir")
-TEST_DB = "gungnir_test"
+TEST_DB = os.environ.get("GUNGNIR_TEST_DB", "gungnir_test")
 
 
 @pytest.fixture

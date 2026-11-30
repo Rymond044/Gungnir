@@ -401,7 +401,7 @@ impl Source for Cgroup2 {
                 }
                 full || moved
             } else {
-                full || value != 0.0
+                full || value != 0.0 || signal.contains("_pressure_")
             };
             if send {
                 out.readings.push(Reading { signal, entity, value });

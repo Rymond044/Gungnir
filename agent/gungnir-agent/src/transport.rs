@@ -128,6 +128,27 @@ impl Transport {
         }
     }
 
+    pub fn commands(&self) -> Result<Vec<Command>, String> {
+        let url = self.url.replace("/api/v1/ingest", "/api/v1/control/commands");
+        let mut response = self
+            .http
+            .get(&url)
+            .header("Authorization", &self.authorization)
+            .call()
+            .map_err(|e| e.to_string())?;
+        response.body_mut().read_json::<Answer>().map(|a| a.commands).map_err(|e| e.to_string())
+    }
+
+    pub fn results(&self, entries: &[serde_json::Value]) -> Result<(), String> {
+        let url = self.url.replace("/api/v1/ingest", "/api/v1/control/results");
+        self.http
+            .post(&url)
+            .header("Authorization", &self.authorization)
+            .send_json(entries)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
     pub fn send<B: Serialize>(&self, batch: &Batch<B>) -> Outcome {
         let result = self.http.post(&self.url).header("Authorization", &self.authorization).send_json(batch);
         match result {

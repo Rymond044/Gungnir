@@ -13,6 +13,19 @@ pub struct Tick {
 }
 
 impl Tick {
+    pub fn checkpoint(&self) -> std::io::Result<()> {
+        use std::io::Write;
+        for (path, cursor) in &self.data.checkpoints {
+            let tmp = path.with_extension("tmp");
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(cursor.as_bytes())?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, path)?;
+            std::fs::File::open(path.parent().expect("cursor directory"))?.sync_all()?;
+        }
+        Ok(())
+    }
+
     /// Rows this tick adds to a batch.
     pub fn rows(&self) -> usize {
         let d = &self.data;
@@ -35,6 +48,11 @@ impl Buffer {
     /// Adds a tick; when full, the oldest ticks are dropped so that the most
     /// recent state of the host is what survives an outage.
     pub fn push(&mut self, tick: Tick) {
+        if tick.rows() > self.capacity {
+            self.dropped += tick.rows() as u64;
+            log::warn!("collection tick exceeds buffer capacity; dropping {} rows", tick.rows());
+            return;
+        }
         while self.rows + tick.rows() > self.capacity
             && let Some(old) = self.ticks.pop_front()
         {
@@ -95,6 +113,14 @@ mod tests {
         let data =
             Collected { readings: vec![Reading::host("cpu.idle_ratio", 1.0); rows], ..Default::default() };
         Tick { ts, data }
+    }
+
+    #[test]
+    fn an_oversized_tick_does_not_break_the_memory_budget() {
+        let mut buffer = Buffer::new(2);
+        buffer.push(tick(0, 3));
+        assert_eq!(buffer.rows(), 0);
+        assert_eq!(buffer.dropped(), 3);
     }
 
     #[test]

@@ -30,6 +30,18 @@ def copy_incident(conn, kb, engine, host=None):
         host,
         [(START + timedelta(seconds=s), "cgroup.write_bytes_per_s", WRITER, 80e6) for s in range(60, 180, 5)],
     )
+    seed.samples(
+        conn,
+        host,
+        [
+            (START + timedelta(seconds=t), signal, entity, value)
+            for t in range(60, 1600, 5)
+            for signal, entity, value in (
+                ("cgroup.io_pressure_some_ratio", READER, 0.0),
+                ("cpu.user_ratio", "host", 0.2),
+            )
+        ],
+    )
     record(conn, host, "cgroup.write_bytes_per_s", WRITER, 100, 170)
     record(conn, host, "disk.write_bytes_per_s", DISK, 105, 170, context={"disk.write_request_bytes": 131072})
     record(conn, host, "cgroup.io_pressure_some_ratio", READER, 110, 170)
@@ -96,7 +108,7 @@ def test_a_confirmed_proposal_is_applied_verified_and_kept(conn, kb, engine):
     actions.Verifier(kb, engine)(conn, host, P, START)
     found = actions.one(conn, host, action_id)
     assert found.state == "applied" and found.outcome == "worked"
-    assert [e.event for e in found.log] == ["confirmed", "applied", "verified"]
+    assert [e.event for e in found.log] == ["confirmed", "applied", "early assessment", "verified"]
     assert found.log[-1].detail["before"] == [f"cgroup.io_pressure_some_ratio@{READER}"]
 
     actions.ask(conn, host, action_id, "keep", "admin", START)
@@ -106,11 +118,10 @@ def test_a_confirmed_proposal_is_applied_verified_and_kept(conn, kb, engine):
     assert incidents.one(conn, host, incident_id).proposals[0].action_state in {"kept", None}
 
 
-def test_a_long_rule_window_is_cut_to_be_judged_before_the_rollback(kb):
-    # A leak's symptoms may follow its growth by 12 h, but a limit acts in
-    # minutes and the actuator undoes it after 30 (ADR 0063).
-    assert actions.verify_after(kb, P, "memory_leak") == P.verify_max < P.rollback_after
-    assert actions.verify_after(kb, P, "bulk_sequential_writer") < P.verify_max
+def test_effect_windows_are_independent_of_diagnostic_windows():
+    assert actions.effect_after("cpu_weight") == timedelta(seconds=60)
+    assert actions.effect_after("io_max_wbps") == timedelta(seconds=90)
+    assert actions.effect_after("memory_high") == timedelta(seconds=120)
 
 
 def test_an_action_that_leaves_others_waiting_is_rolled_back(conn, kb, engine):
@@ -161,9 +172,11 @@ def test_a_limit_without_a_known_use_is_not_queued_and_an_unanswered_one_is_give
         "UPDATE proposals SET parameter = parameter || '{\"value\": 4e7}' WHERE id = %s", (proposal.id,)
     )
     action_id = actions.queue(conn, kb, P, host, proposal.id, "admin", START)
-    assert actions.commands(conn, host, START + actions.UNANSWERED + timedelta(seconds=1)) == []
+    assert (
+        actions.commands(conn, host, START + actions.UNANSWERED + timedelta(seconds=1))[0]["op"] == "revert"
+    )
     found = actions.one(conn, host, action_id)
-    assert found.state == "refused" and found.reason == "the host did not answer"
+    assert found.state == "queued" and found.asked == "revert"
     # Applied after all: the server asks for it to be undone.
     applied(conn, host, action_id, 500)
     assert actions.commands(conn, host, START)[0]["op"] == "revert"

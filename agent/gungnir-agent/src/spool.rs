@@ -59,10 +59,17 @@ impl Spool {
     /// Stores one batch body. Returns the rows of old files removed to stay
     /// within the size limit.
     pub fn put(&mut self, body: &[u8], rows: u64) -> io::Result<u64> {
+        if body.len() as u64 > self.max_bytes {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "batch exceeds spool capacity"));
+        }
         let path = self.dir.join(format!("{:012}-{rows}.json", self.next));
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, body)?;
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(body)?;
+        file.sync_all()?;
         std::fs::rename(&tmp, &path)?;
+        std::fs::File::open(&self.dir)?.sync_all()?;
         self.next += 1;
         self.bytes += body.len() as u64;
         self.entries.push_back(Entry { path, bytes: body.len() as u64, rows });
@@ -81,9 +88,10 @@ impl Spool {
 
     /// Removes the oldest file; returns its rows.
     pub fn remove_oldest(&mut self) -> io::Result<u64> {
-        let Some(entry) = self.entries.pop_front() else { return Ok(0) };
-        self.bytes -= entry.bytes;
+        let Some(entry) = self.entries.front() else { return Ok(0) };
         std::fs::remove_file(&entry.path)?;
+        let entry = self.entries.pop_front().expect("oldest entry");
+        self.bytes -= entry.bytes;
         Ok(entry.rows)
     }
 
@@ -121,6 +129,32 @@ mod tests {
         spool.put(b"{\"c\":3}", 1).unwrap();
         assert_eq!(spool.oldest().unwrap().unwrap(), b"{\"b\":2}");
         assert!(!dir.join("000000000009-1.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_unlink_keeps_the_file_in_accounting() {
+        let dir = dir("unlink-failure");
+        let mut spool = Spool::open(&dir, 100).unwrap();
+        spool.put(b"body", 3).unwrap();
+        let path = spool.entries.front().unwrap().path.clone();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(spool.remove_oldest().is_err());
+        assert_eq!(spool.rows(), 3);
+        assert_eq!(spool.bytes, 4);
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, b"body").unwrap();
+        assert_eq!(spool.remove_oldest().unwrap(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_single_body_cannot_exceed_the_disk_budget() {
+        let dir = dir("oversized");
+        let mut spool = Spool::open(&dir, 3).unwrap();
+        assert!(spool.put(b"body", 1).is_err());
+        assert_eq!(spool.bytes, 0);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

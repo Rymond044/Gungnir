@@ -3,7 +3,7 @@
 
 server_url = "http://127.0.0.1:8080"
 sample_interval_secs = 5
-send_interval_secs = 10
+send_interval_secs = 5
 
 # Rows (samples, facts, process rows, events) per batch, and the most kept
 # in memory. While the server is unreachable, all but one batch moves to the

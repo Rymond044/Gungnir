@@ -276,7 +276,7 @@ def test_stored_limit_explanation_keeps_the_subject_that_was_hurt(conn, manager)
     ).fetchone()[0]
     hypotheses = limit_hypotheses(manager, 0.001, 0.20)
     assert len(hypotheses) == 2 and not hypotheses[0].harm and hypotheses[1].harm
-    manager._hypotheses(conn, incident_id, Diagnosis(hypotheses, (), ()), START)
+    manager._hypotheses(conn, incident_id, Diagnosis(hypotheses, (), (), ()), START)
     [(cause, culprit, device, filesystem, harm, tree)] = conn.execute(
         "SELECT cause, culprit, device, filesystem, harm, tree FROM hypotheses WHERE incident_id = %s",
         (incident_id,),
@@ -308,7 +308,7 @@ def test_storage_prefers_harm_but_preserves_ranking_within_each_outcome(
     first, second = limit_hypotheses(manager, 0.20 if harms[0] else 0.001, 0.20 if harms[1] else 0.001)
     assert (first.harm, second.harm) == harms
     hypotheses = (replace(first, confidence=0.95), replace(second, confidence=0.75))
-    manager._hypotheses(conn, incident_id, Diagnosis(hypotheses, (), ()), START)
+    manager._hypotheses(conn, incident_id, Diagnosis(hypotheses, (), (), ()), START)
     [(tree,)] = conn.execute("SELECT tree FROM hypotheses WHERE incident_id = %s", (incident_id,)).fetchall()
     leading = next(symptom for symptom in tree["symptoms"] if symptom["leading"])
     assert leading["evidence"]["entity"] == expected_subject
@@ -357,6 +357,7 @@ def test_storage_ranks_the_selected_harmful_representatives_in_diagnosis_order(c
             replace(other_harmful, confidence=0.90),
             replace(harmful, confidence=0.75),
         ),
+        (),
         (),
         (),
     )

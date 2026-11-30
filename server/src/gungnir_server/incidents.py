@@ -42,6 +42,7 @@ from gungnir_server.inference import (
     InferenceEngine,
     as_hypothesis,
 )
+from gungnir_server.pagination import Page, clamp_offset
 from gungnir_server.params import Params
 from gungnir_server.policy import Entry
 from gungnir_server.rules import CULPRIT_CLASS, STRENGTHS
@@ -84,7 +85,7 @@ def advance(
     when none was seen for `quiet` seconds, at the end of that quiet."""
 
     def reach(h: Harm) -> float:
-        return until if h.end is None else h.end
+        return until if h.end is None else min(until, h.end)
 
     seen = [h for h in harm if h.start <= until]
     opened = False
@@ -169,6 +170,11 @@ class Manager:
             " AND closed_at IS NULL",
             (until, replay_id),
         )
+        conn.execute(
+            "UPDATE proposals p SET state = 'expired' FROM incidents i"
+            " WHERE i.id = p.incident_id AND i.replay_id = %s AND p.state = 'proposed'",
+            (replay_id,),
+        )
         conn.commit()
         row = conn.execute("SELECT count(*) FROM incidents WHERE replay_id = %s", (replay_id,)).fetchone()
         return row[0]
@@ -220,6 +226,25 @@ class Manager:
                 " AND (ended_at IS NULL OR ended_at >= %s)",
                 (incident_id, host.id, replay_id, seen_until, opened),
             )
+            causal = sorted(
+                {
+                    int(r.id)
+                    for h in d.hypotheses
+                    for f in h.with_status(MATCHED)
+                    if isinstance((r := f.item), Record)
+                }
+            )
+            conn.execute(
+                "INSERT INTO incident_records (incident_id, record_id, causal)"
+                " SELECT %s, id, id = ANY(%s) FROM anomalies WHERE host_id = %s"
+                " AND replay_id IS NOT DISTINCT FROM %s AND (id = ANY(%s) OR"
+                " (started_at <= %s AND (ended_at IS NULL OR ended_at >= %s)))"
+                " ON CONFLICT (incident_id, record_id) DO UPDATE SET causal ="
+                " incident_records.causal OR EXCLUDED.causal",
+                (incident_id, causal, host.id, replay_id, causal, seen_until, opened),
+            )
+            if replay_id is None:
+                self._retain(conn, host, incident_id, opened - gather.lookback(self.base), seen_until)
             if step.closed_at is None:
                 return
             conn.execute("UPDATE incidents SET closed_at = %s WHERE id = %s", (seen_until, incident_id))
@@ -234,6 +259,24 @@ class Manager:
             nxt = advance(None, later, until.timestamp(), step.incident.last_harm, quiet)
             current = (
                 (self._open(conn, host, nxt.incident, replay_id), nxt.incident) if nxt.incident else None
+            )
+
+    @staticmethod
+    def _retain(conn, host, incident_id, since, until):
+        reason = f"incident {incident_id}"
+        row = conn.execute(
+            "SELECT id FROM kept_ranges WHERE host_id = %s AND reason = %s FOR UPDATE",
+            (host.id, reason),
+        ).fetchone()
+        if row:
+            conn.execute(
+                "UPDATE kept_ranges SET since = %s, until = %s WHERE id = %s",
+                (since, until + timedelta(minutes=2), row[0]),
+            )
+        else:
+            conn.execute(
+                "INSERT INTO kept_ranges (host_id, since, until, reason) VALUES (%s,%s,%s,%s)",
+                (host.id, since, until + timedelta(minutes=2), reason),
             )
 
     @staticmethod
@@ -267,11 +310,14 @@ class Manager:
     def _hypotheses(self, conn: psycopg.Connection, incident_id: int, d: Diagnosis, at: datetime) -> None:
         """One row per cause and binding, the best of its bursts; rows the
         diagnosis no longer gives lose their rank."""
-        best: dict[tuple, Hypothesis] = {}
-        for h in d.hypotheses:
-            best.setdefault(_key(h), h)
+        best: dict[tuple, tuple[int, Hypothesis]] = {}
+        for index, h in enumerate(d.hypotheses):
+            previous = best.get(_key(h))
+            if previous is None or (h.harm and not previous[1].harm):
+                best[_key(h)] = (index, h)
         conn.execute("UPDATE hypotheses SET rank = NULL WHERE incident_id = %s", (incident_id,))
-        for rank, (key, h) in enumerate(best.items(), start=1):
+        for rank, (_, h) in enumerate(sorted(best.values(), key=lambda item: item[0]), start=1):
+            key = _key(h)
             conn.execute(
                 "INSERT INTO hypotheses (incident_id, cause, culprit, device, filesystem, first_seen,"
                 " last_seen, confidence, peak_confidence, harm, expected, rank, tree)"
@@ -349,7 +395,10 @@ class Manager:
                     "INSERT INTO proposals (incident_id, hypothesis_id, action, target, parameter,"
                     " effectiveness, risk, side_effects, rollback_after, source, rank, created_at)"
                     " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
-                    " ON CONFLICT (incident_id, target, action) DO NOTHING",
+                    " ON CONFLICT (incident_id, target, action) DO UPDATE SET state = 'proposed',"
+                    " hypothesis_id = EXCLUDED.hypothesis_id, parameter = EXCLUDED.parameter,"
+                    " rank = EXCLUDED.rank, created_at = EXCLUDED.created_at"
+                    " WHERE proposals.state = 'expired' AND proposals.decided_at IS NULL",
                     (
                         incident_id,
                         hypothesis_id,
@@ -553,15 +602,30 @@ SUMMARY = (
 
 
 def summaries(
-    conn: psycopg.Connection, host: Host, since: datetime, until: datetime, limit: int = 200
-) -> list[IncidentSummary]:
+    conn: psycopg.Connection,
+    host: Host,
+    since: datetime,
+    until: datetime,
+    limit: int = 200,
+    offset: int = 0,
+    paginated: bool = False,
+) -> list[IncidentSummary] | Page[IncidentSummary]:
     """Live incidents that overlap [since, until), newest first."""
+    where = (
+        " WHERE i.host_id = %s AND i.replay_id IS NULL AND i.opened_at < %s"
+        " AND (i.closed_at IS NULL OR i.closed_at >= %s)"
+    )
+    values = (host.id, until, since)
+    total = 0
+    if paginated:
+        total = conn.execute("SELECT count(*) FROM incidents i" + where, values).fetchone()[0]
+        offset = clamp_offset(total, offset, limit)
     rows = conn.execute(
-        SUMMARY + " WHERE i.host_id = %s AND i.replay_id IS NULL AND i.opened_at < %s"
-        " AND (i.closed_at IS NULL OR i.closed_at >= %s) ORDER BY i.opened_at DESC LIMIT %s",
-        (host.id, until, since, limit),
+        SUMMARY + where + " ORDER BY i.opened_at DESC, i.id DESC LIMIT %s OFFSET %s",
+        (*values, limit, offset),
     ).fetchall()
-    return [IncidentSummary(*row) for row in rows]
+    found = [IncidentSummary(*row) for row in rows]
+    return Page(found, total, offset, limit) if paginated else found
 
 
 def open_summary(conn: psycopg.Connection, host: Host) -> IncidentSummary | None:
@@ -618,6 +682,7 @@ def decide(
     row = conn.execute(
         "UPDATE proposals p SET state = %s, decided_at = %s, decided_by = %s FROM incidents i"
         " WHERE p.id = %s AND p.incident_id = %s AND i.id = p.incident_id AND i.host_id = %s"
+        " AND i.replay_id IS NULL AND i.closed_at IS NULL"
         " AND p.state = 'proposed' RETURNING p.id",
         (DECISIONS[decision], now, by, proposal_id, incident_id, host.id),
     ).fetchone()

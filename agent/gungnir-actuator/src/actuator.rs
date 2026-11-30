@@ -3,6 +3,7 @@
 //! is on disk, so a restart finds it and undoes what a crash left.
 
 use std::collections::VecDeque;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -91,9 +92,11 @@ struct Change {
     applied_at: i64,
     /// When the timer undoes it; none once kept.
     deadline: Option<i64>,
+    #[serde(default)]
+    recovering: bool,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct State {
     boot_id: String,
     seq: u64,
@@ -101,6 +104,8 @@ struct State {
     log: VecDeque<Entry>,
     /// Ids already handled, so that a repeated command changes nothing.
     seen: VecDeque<u64>,
+    #[serde(default)]
+    highest_id: u64,
 }
 
 pub struct Actuator {
@@ -109,6 +114,7 @@ pub struct Actuator {
     max_revert_after_s: u64,
     path: PathBuf,
     state: State,
+    dirty: bool,
 }
 
 impl Actuator {
@@ -127,7 +133,9 @@ impl Actuator {
             max_revert_after_s: config.max_revert_after_secs,
             path,
             state,
+            dirty: true,
         };
+        a.state.highest_id = a.state.highest_id.max(a.state.seen.iter().copied().max().unwrap_or(0));
         if a.state.boot_id != boot_id {
             for c in std::mem::take(&mut a.state.changes) {
                 a.log(c.id, Event::Reverted, Some("the host rebooted".into()), Vec::new());
@@ -145,12 +153,19 @@ impl Actuator {
     }
 
     pub fn handle(&mut self, request: Request, now: i64) -> Response {
+        if !matches!(request, Request::Log { .. }) {
+            self.dirty = true;
+        }
+        let previous = self.state.clone();
+        let keeping = matches!(request, Request::Keep { .. });
         let response = match request {
             Request::Apply { id, action, groups, value, share, revert_after_s } => {
                 self.apply(id, &action, &groups, value, share, revert_after_s, now)
             }
             Request::Revert { id, reason } => {
-                if !self.revert(id, &reason) && !self.state.seen.contains(&id) {
+                if !self.revert(id, &reason)
+                    && !self.state.log.iter().any(|e| e.id == id && e.event == Event::Reverted)
+                {
                     // Nothing held under this id: say so once, so the server stops asking.
                     self.log(id, Event::Reverted, Some("nothing held under this id".into()), Vec::new());
                     self.seen(id);
@@ -158,21 +173,34 @@ impl Actuator {
                 Response::ok()
             }
             Request::Keep { id } => match self.state.changes.iter_mut().find(|c| c.id == id) {
-                Some(c) => {
+                Some(c) if !c.recovering => {
                     c.deadline = None;
                     info!("change {id} kept until its groups end or the host reboots");
                     self.log(id, Event::Kept, None, Vec::new());
                     Response::ok()
                 }
-                None => Response::refused(format!("no change {id} is held")),
+                _ => Response::refused(format!("no retainable change {id} is held")),
             },
             Request::Log { after } => {
+                if self.dirty
+                    && let Err(err) = self.save()
+                {
+                    return Response::refused(format!("state is not durable: {err}"));
+                }
+                if after > 0 && self.state.log.front().is_some_and(|e| e.seq > after + 1) {
+                    return Response::refused(
+                        "actuator log gap; acknowledgement history was truncated".into(),
+                    );
+                }
                 let entries = self.state.log.iter().filter(|e| e.seq > after).cloned().collect();
                 return Response { ok: true, error: None, entries: Some(entries) };
             }
         };
         if let Err(err) = self.save() {
-            warn!("cannot save the state: {err}");
+            if keeping {
+                self.state = previous;
+            }
+            return Response::refused(format!("cannot save the state: {err}"));
         }
         response
     }
@@ -188,7 +216,7 @@ impl Actuator {
         revert_after_s: u64,
         now: i64,
     ) -> Response {
-        if self.state.seen.contains(&id) {
+        if id <= self.state.highest_id || self.state.changes.iter().any(|c| c.id == id) {
             return Response::ok();
         }
         match self.plan(action, names, value, share, revert_after_s) {
@@ -197,26 +225,32 @@ impl Actuator {
                 self.refuse(id, reason)
             }
             Ok(files) => {
-                for (i, f) in files.iter().enumerate() {
-                    if let Err(err) = actions::apply(&self.root, f) {
-                        for done in files[..i].iter().rev() {
-                            let _ = actions::revert(&self.root, done);
-                        }
-                        warn!("change {id} failed and was undone: {err}");
-                        return self.refuse(id, err);
-                    }
-                }
-                for f in &files {
-                    info!("change {id}: {action} {} {} {} -> {}", f.group, show(f), f.before, f.after);
-                }
-                let deadline = now + revert_after_s as i64 * 1000;
+                // Recovery intent must survive before the first cgroup write.
+                let previous_highest = self.state.highest_id;
+                self.state.highest_id = self.state.highest_id.max(id);
                 self.state.changes.push(Change {
                     id,
                     action: action.to_owned(),
                     files: files.clone(),
                     applied_at: now,
-                    deadline: Some(deadline),
+                    deadline: Some(now + revert_after_s as i64 * 1000),
+                    recovering: false,
                 });
+                if let Err(err) = self.save() {
+                    self.state.changes.pop();
+                    self.state.highest_id = previous_highest;
+                    return self.refuse(id, format!("recovery intent could not be saved: {err}"));
+                }
+                self.seen(id);
+                for f in &files {
+                    if let Err(err) = actions::apply(&self.root, f) {
+                        warn!("change {id}: application failed: {err}; recovery pending");
+                        self.revert(id, &format!("application failed: {err}"));
+                        // Do not report refusal while a partially applied change is held.
+                        return Response::refused(err);
+                    }
+                    info!("change {id}: {action} {} {} {} -> {}", f.group, show(f), f.before, f.after);
+                }
                 self.log(id, Event::Applied, None, files);
                 self.seen(id);
                 Response::ok()
@@ -240,10 +274,16 @@ impl Actuator {
         if names.is_empty() {
             return Err("no group of that name runs on the host".into());
         }
+        if self.state.changes.len() >= 128 {
+            return Err("too many retained changes; revert an earlier change first".into());
+        }
         let mut files = Vec::new();
         for name in names {
             let dir = groups::target(&self.root, name, &self.protected)?;
             files.extend(actions::plan(kind, name, &dir, value, share)?);
+        }
+        if files.len() > 256 {
+            return Err("an action may change at most 256 files".into());
         }
         for f in &files {
             if let Some(c) =
@@ -266,22 +306,55 @@ impl Actuator {
     /// Undoes a change held under `id`; false when none is.
     fn revert(&mut self, id: u64, reason: &str) -> bool {
         let Some(at) = self.state.changes.iter().position(|c| c.id == id) else { return false };
-        let change = self.state.changes.remove(at);
+        self.state.changes[at].recovering = true;
+        // Recovery retries even if the original change had been kept.
+        self.state.changes[at].deadline = Some(0);
+        if let Err(err) = self.save() {
+            warn!("change {id}: cannot persist rollback intent: {err}");
+            return true;
+        }
+        let mut pending = Vec::new();
         let mut left = 0;
-        for f in change.files.iter().rev() {
-            if !actions::holds(&self.root, f) {
-                left += 1;
-                warn!("change {id}: {} {} was changed by someone else, left as it is", f.group, show(f));
-                continue;
+        for f in self.state.changes[at].files.iter().rev() {
+            match std::fs::metadata(self.root.join(&f.group)) {
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(err) => {
+                    warn!("change {id}: cannot inspect {}: {err}; will retry", f.group);
+                    pending.push(f.clone());
+                    continue;
+                }
+                Ok(_) => {}
             }
-            match actions::revert(&self.root, f) {
-                Ok(()) => info!("change {id} reverted ({reason}): {} {} -> {}", f.group, show(f), f.before),
-                Err(err) => warn!("change {id}: cannot revert {}: {err}", f.group),
+            match actions::holds(&self.root, f) {
+                Ok(false) => {
+                    left += 1;
+                }
+                Ok(true) => {
+                    let restored = actions::revert(&self.root, f)
+                        .and_then(|()| actions::matches(&self.root, f, &f.before))
+                        .and_then(|ok| if ok { Ok(()) } else { Err("restoration readback differs".into()) });
+                    if let Err(err) = restored {
+                        warn!("change {id}: cannot restore {}: {err}; will retry", f.group);
+                        pending.push(f.clone());
+                    }
+                }
+                Err(err) => {
+                    warn!("change {id}: cannot read {}: {err}; will retry", f.group);
+                    pending.push(f.clone());
+                }
             }
         }
-        let reason = match left {
-            0 => reason.to_owned(),
-            n => format!("{reason}; {n} file(s) changed by someone else were left as they were"),
+        if !pending.is_empty() {
+            self.state.changes[at].files = pending;
+            return true;
+        }
+        self.state.changes.remove(at);
+        let reason = if left == 0 {
+            reason.to_owned()
+        } else {
+            format!(
+                "{reason}; {left} file(s) changed externally or belonging to replacement groups were left alone"
+            )
         };
         self.log(id, Event::Reverted, Some(reason), Vec::new());
         true
@@ -301,11 +374,19 @@ impl Actuator {
             .state
             .changes
             .iter()
-            .filter(|c| c.files.iter().all(|f| !self.root.join(&f.group).is_dir()))
+            .filter(|c| {
+                c.files.iter().all(|f| {
+                    std::fs::metadata(self.root.join(&f.group))
+                        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                })
+            })
             .map(|c| c.id)
             .collect();
         for &id in &due {
             self.revert(id, "the timer ran out");
+            if let Some(c) = self.state.changes.iter_mut().find(|c| c.id == id) {
+                c.deadline = Some(now + 1000);
+            }
         }
         for &id in &gone {
             if let Some(at) = self.state.changes.iter().position(|c| c.id == id) {
@@ -315,6 +396,9 @@ impl Actuator {
             }
         }
         let changed = !due.is_empty() || !gone.is_empty();
+        if changed {
+            self.dirty = true;
+        }
         if changed && let Err(err) = self.save() {
             warn!("cannot save the state: {err}");
         }
@@ -338,6 +422,17 @@ impl Actuator {
     }
 
     fn log(&mut self, id: u64, event: Event, reason: Option<String>, files: Vec<FileChange>) {
+        let reason = reason.map(|mut text| {
+            if text.len() > 2000 {
+                let mut end = 2000;
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                text.truncate(end);
+            }
+            text
+        });
+        self.dirty = true;
         self.state.seq += 1;
         self.state.log.push_back(Entry { seq: self.state.seq, id, at: now_ms(), event, reason, files });
         while self.state.log.len() > KEEP {
@@ -346,17 +441,29 @@ impl Actuator {
     }
 
     fn seen(&mut self, id: u64) {
+        self.state.highest_id = self.state.highest_id.max(id);
+        if self.state.seen.contains(&id) {
+            return;
+        }
         self.state.seen.push_back(id);
         while self.state.seen.len() > KEEP {
             self.state.seen.pop_front();
         }
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&mut self) -> Result<(), String> {
         let tmp = self.path.with_extension("json.tmp");
         let bytes = serde_json::to_vec(&self.state).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| format!("{}: {e}", self.path.display()))
+        let persist = || -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            std::fs::rename(&tmp, &self.path)?;
+            std::fs::File::open(self.path.parent().expect("state directory"))?.sync_all()
+        };
+        persist().map_err(|e| format!("{}: {e}", self.path.display()))?;
+        self.dirty = false;
+        Ok(())
     }
 }
 
@@ -495,6 +602,104 @@ mod tests {
         let r = a.handle(apply(2, "io_max_wbps", Some(20e6)), 0);
         assert!(r.error.unwrap().contains("already changed by change 1"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_read_does_not_acknowledge_rollback_and_retries() {
+        let (config, dir) = setup("rollback-read-failure");
+        let mut a = Actuator::open(&config, &dir.join("state"), "boot-1").unwrap();
+        assert!(a.handle(apply(1, "memory_high", Some(1.5e9)), 0).ok);
+        let file = config.cgroup_root.join(GROUP).join("memory.high");
+        let after = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        a.handle(Request::Revert { id: 1, reason: "operator".into() }, 1);
+        assert_eq!(a.held(), 1);
+        assert!(!events(&mut a).iter().any(|(_, e)| *e == Event::Reverted));
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::write(&file, after).unwrap();
+        a.tick(2);
+        assert_eq!(a.held(), 0);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "max");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_intent_persistence_prevents_any_cgroup_write() {
+        let (config, dir) = setup("intent-failure");
+        let mut a = Actuator::open(&config, &dir.join("state"), "boot-1").unwrap();
+        std::fs::create_dir(dir.join("state/state.json.tmp")).unwrap();
+        assert!(!a.handle(apply(1, "memory_high", Some(1.5e9)), 0).ok);
+        assert_eq!(a.held(), 0);
+        assert_eq!(
+            std::fs::read_to_string(config.cgroup_root.join(GROUP).join("memory.high")).unwrap(),
+            "max\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn replacement_group_is_never_restored_with_an_old_value() {
+        let (config, dir) = setup("replacement");
+        let mut a = Actuator::open(&config, &dir.join("state"), "boot-1").unwrap();
+        assert!(a.handle(apply(1, "memory_high", Some(1.5e9)), 0).ok);
+        let group = config.cgroup_root.join(GROUP);
+        let after = std::fs::read_to_string(group.join("memory.high")).unwrap();
+        std::fs::rename(&group, dir.join("old-group")).unwrap();
+        std::fs::create_dir(&group).unwrap();
+        std::fs::write(group.join("memory.high"), &after).unwrap();
+        a.handle(Request::Revert { id: 1, reason: "operator".into() }, 1);
+        assert_eq!(a.held(), 0);
+        assert_eq!(std::fs::read_to_string(group.join("memory.high")).unwrap(), after);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inaccessible_group_metadata_is_not_a_vanished_group() {
+        let (config, dir) = setup("metadata-failure");
+        let mut a = Actuator::open(&config, &dir.join("state"), "boot-1").unwrap();
+        assert!(a.handle(apply(1, "memory_high", Some(1.5e9)), 0).ok);
+        let group = config.cgroup_root.join(GROUP);
+        let original = dir.join("original-group");
+        std::fs::rename(&group, &original).unwrap();
+        std::os::unix::fs::symlink(&group, &group).unwrap();
+        a.tick(1);
+        assert_eq!(a.held(), 1);
+        a.handle(Request::Revert { id: 1, reason: "operator".into() }, 1);
+        assert_eq!(a.held(), 1);
+        assert!(!events(&mut a).iter().any(|(_, e)| *e == Event::Reverted));
+        std::fs::remove_file(&group).unwrap();
+        std::fs::rename(&original, &group).unwrap();
+        a.tick(2);
+        assert_eq!(a.held(), 0);
+        assert_eq!(std::fs::read_to_string(group.join("memory.high")).unwrap(), "max");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_keep_persistence_never_acknowledges_keep_or_disables_the_timer() {
+        let (config, dir) = setup("keep-persistence-failure");
+        let mut a = Actuator::open(&config, &dir.join("state"), "boot-1").unwrap();
+        assert!(a.handle(apply(1, "memory_high", Some(1.5e9)), 0).ok);
+        let tmp = dir.join("state/state.json.tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        assert!(!a.handle(Request::Keep { id: 1 }, 1).ok);
+        assert!(!a.handle(Request::Log { after: 0 }, 1).ok);
+        std::fs::remove_dir(&tmp).unwrap();
+        assert!(!events(&mut a).iter().any(|(_, e)| *e == Event::Kept));
+        a.tick(1_800_001);
+        assert_eq!(a.held(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cancellation_before_apply_tombstones_the_id() {
+        let (config, dir) = setup("cancel-before-apply");
+        let mut a = Actuator::open(&config, &dir.join("state"), "boot-1").unwrap();
+        assert!(a.handle(Request::Revert { id: 1, reason: "cancel".into() }, 0).ok);
+        assert!(a.handle(apply(1, "memory_high", Some(1.5e9)), 1).ok);
+        assert_eq!(a.held(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     impl Request {

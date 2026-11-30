@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Annotated
 
 import psycopg
@@ -20,6 +21,7 @@ from gungnir_server import (
     base,
     catalog,
     charts,
+    control,
     gather,
     hosts,
     incidents,
@@ -34,7 +36,8 @@ from gungnir_server.db import migrate, open_pool
 from gungnir_server.evidence import inside
 from gungnir_server.hosts import Host
 from gungnir_server.inference import RuleEngine, as_dict
-from gungnir_server.ingest import Batch
+from gungnir_server.ingest import ActionEntry, Batch
+from gungnir_server.pagination import Page, clamp_offset
 
 # A full batch of 10 000 samples is about 1 MB of JSON; 5 000 process rows
 # add about 1.5 MB.
@@ -60,10 +63,8 @@ def create_app(pool: ConnectionPool | None = None) -> FastAPI:
             auth.ensure_admin(conn)
         manager = incidents.Manager(app.state.base, app.state.engine)
         verifier = actions.Verifier(app.state.base, app.state.engine)
-        workers = [
-            maintenance.Worker(app.state.pool),
-            pipeline.Worker(app.state.pool, after=[manager, verifier]),
-        ]
+        app.state.pipeline = pipeline.Worker(app.state.pool, after=[manager, verifier])
+        workers = [maintenance.Worker(app.state.pool), app.state.pipeline]
         for worker in workers:
             worker.start()
         yield
@@ -142,7 +143,38 @@ def ingest(batch: Batch, request: Request, conn: Conn, host: AgentHost) -> dict:
     with conn.transaction():
         actions.record(conn, host, batch.actions)
         commands = actions.commands(conn, host, now)
+    conn.commit()
+    request.app.state.pipeline.wake()
     return {**asdict(stored), "commands": commands}
+
+
+@open_router.get("/control/commands")
+def control_commands(
+    request: Request,
+    authorization: Annotated[str, Header()] = "",
+    wait: Annotated[float, Query(ge=0, le=25)] = 25,
+) -> dict:
+    # Do not hold a pool connection or transaction while waiting.
+    with request.app.state.pool.connection() as conn:
+        host = agent_host(conn, authorization)
+    end = monotonic() + wait
+    while True:
+        previous = control.version()
+        with request.app.state.pool.connection() as conn:
+            commands = actions.commands(conn, host, datetime.now(UTC))
+        if commands or monotonic() >= end:
+            return {"commands": commands}
+        control.wait(previous, max(0, end - monotonic()))
+
+
+@open_router.post("/control/results")
+def control_results(entries: list[ActionEntry], conn: Conn, host: AgentHost) -> dict:
+    if len(entries) > 5000:
+        raise HTTPException(413, "too many action entries")
+    actions.record(conn, host, entries)
+    conn.commit()
+    control.notify()
+    return {}
 
 
 class Credentials(BaseModel):
@@ -354,7 +386,10 @@ def list_anomalies(
     replay: int | None = None,
     incident: int | None = None,
     limit: Annotated[int, Query(ge=1, le=5_000)] = 500,
-) -> list[anomalies.RecordRow]:
+    offset: Annotated[int, Query(ge=0)] = 0,
+    paginated: bool = False,
+    exclude: int | None = None,
+) -> list[anomalies.RecordRow] | Page[anomalies.RecordRow]:
     """Records that overlap the interval, newest first; those of an incident
     whenever they were."""
     if incident is not None:
@@ -362,7 +397,21 @@ def list_anomalies(
     else:
         since, until = window(since, until, timedelta(days=1))
     return anomalies.records_of(
-        conn, host, since, replay, open, detector, limit, until, kind, signal, entity, incident
+        conn,
+        host,
+        since,
+        replay,
+        open,
+        detector,
+        limit,
+        until,
+        kind,
+        signal,
+        entity,
+        incident,
+        offset,
+        paginated,
+        exclude,
     )
 
 
@@ -475,10 +524,12 @@ def list_incidents(
     since: datetime | None = None,
     until: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=1_000)] = 200,
-) -> list[incidents.IncidentSummary]:
+    offset: Annotated[int, Query(ge=0)] = 0,
+    paginated: bool = False,
+) -> list[incidents.IncidentSummary] | Page[incidents.IncidentSummary]:
     """Incidents that overlap the interval, newest first (ADR 0060)."""
     since, until = window(since, until, timedelta(days=7))
-    return incidents.summaries(conn, host, since, until, limit)
+    return incidents.summaries(conn, host, since, until, limit, offset, paginated)
 
 
 @router.get("/hosts/{name}/incidents/{incident_id}")
@@ -492,6 +543,47 @@ def one_incident(host: NamedHost, conn: Conn, incident_id: int) -> incidents.Inc
 
 class Decision(BaseModel):
     decision: str
+
+
+@router.get("/hosts/{name}/incidents/{incident_id}/records")
+def incident_records(
+    host: NamedHost,
+    conn: Conn,
+    incident_id: int,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> dict:
+    if incidents.one(conn, host, incident_id) is None:
+        raise HTTPException(404, f"no incident {incident_id}")
+    counts = conn.execute(
+        "SELECT count(*), count(*) FILTER (WHERE a.kind = 'anomaly'),"
+        " count(*) FILTER (WHERE a.kind = 'impact') FROM incident_records ir"
+        " JOIN anomalies a ON a.id = ir.record_id WHERE ir.incident_id = %s",
+        (incident_id,),
+    ).fetchone()
+    offset = clamp_offset(counts[0], offset, limit)
+    ids = conn.execute(
+        "SELECT ir.record_id, ir.causal FROM incident_records ir JOIN anomalies a ON a.id = ir.record_id"
+        " WHERE ir.incident_id = %s ORDER BY a.started_at DESC, a.id DESC LIMIT %s OFFSET %s",
+        (incident_id, limit, offset),
+    ).fetchall()
+    return {
+        "offset": offset,
+        "limit": limit,
+        "total": counts[0],
+        "anomalies": counts[1],
+        "impact": counts[2],
+        "rows": [anomalies.record(conn, host, rid) for rid, _ in ids],
+        "causal": [rid for rid, causal in ids if causal],
+    }
+
+
+@router.get("/hosts/{name}/actions/{action_id}")
+def one_action(host: NamedHost, conn: Conn, action_id: int) -> actions.ActionRow:
+    found = actions.one(conn, host, action_id)
+    if found is None:
+        raise HTTPException(404, f"no action {action_id}")
+    return found
 
 
 @router.get("/hosts/{name}/incidents/{incident_id}/actions")
@@ -526,6 +618,8 @@ def decide(
                 actions.queue(conn, state.base, state.params, host, proposal_id, who.name, now)
     except (incidents.Refused, actions.Refused) as e:
         raise HTTPException(409, str(e)) from e
+    conn.commit()
+    control.notify()
     found = incidents.one(conn, host, incident_id)
     assert found is not None
     return next(p for p in found.proposals if p.id == proposal_id)
@@ -538,11 +632,13 @@ def list_actions(
     since: datetime | None = None,
     until: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=1_000)] = 500,
-) -> list[actions.ActionRow]:
+    offset: Annotated[int, Query(ge=0)] = 0,
+    paginated: bool = False,
+) -> list[actions.ActionRow] | Page[actions.ActionRow]:
     """Actions confirmed in the interval and those still held, newest first,
     each with its log."""
     since, until = window(since, until, timedelta(days=7))
-    return actions.history(conn, host, since, until, limit)
+    return actions.history(conn, host, since, until, limit, offset, paginated)
 
 
 class Ask(BaseModel):
@@ -557,6 +653,8 @@ def ask_action(host: NamedHost, conn: Conn, who: Operator, action_id: int, body:
             actions.ask(conn, host, action_id, body.op, who.name, datetime.now(UTC))
     except actions.Refused as e:
         raise HTTPException(409, str(e)) from e
+    conn.commit()
+    control.notify()
     found = actions.one(conn, host, action_id)
     assert found is not None
     return found

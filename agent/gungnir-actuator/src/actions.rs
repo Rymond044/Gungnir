@@ -1,6 +1,7 @@
 //! The action types of the policy as writes to control group files
 //! (ADR 0062). Each change remembers the value it replaced, to write it back.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,8 @@ pub struct FileChange {
     pub file: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inode: Option<u64>,
     pub before: String,
     pub after: String,
 }
@@ -59,6 +62,7 @@ pub fn plan(
 ) -> Result<Vec<FileChange>, String> {
     let change = |file: &str, key: Option<String>, before: String, after: String| FileChange {
         group: group.to_owned(),
+        inode: std::fs::metadata(dir).ok().map(|m| m.ino()),
         file: file.to_owned(),
         key,
         before,
@@ -136,15 +140,26 @@ pub fn revert(root: &Path, c: &FileChange) -> Result<(), String> {
 
 /// Whether the file still holds what the actuator wrote; otherwise someone
 /// else changed it since, or the group is another one of the same name.
-pub fn holds(root: &Path, c: &FileChange) -> bool {
-    let Ok(text) = read(&root.join(&c.group), &c.file) else { return false };
-    match &c.key {
+pub fn holds(root: &Path, c: &FileChange) -> Result<bool, String> {
+    matches(root, c, &c.after)
+}
+
+pub fn matches(root: &Path, c: &FileChange, value: &str) -> Result<bool, String> {
+    let dir = root.join(&c.group);
+    if let Some(inode) = c.inode {
+        let meta = std::fs::metadata(&dir).map_err(|e| e.to_string())?;
+        if meta.ino() != inode {
+            return Ok(false);
+        }
+    }
+    let text = read(&dir, &c.file)?;
+    Ok(match &c.key {
         Some(key) => {
             let (dev, name) = key.split_once(' ').unwrap_or((key, ""));
-            io_limit(&text, dev, name).as_deref() == Some(c.after.as_str())
+            io_limit(&text, dev, name).as_deref() == Some(value)
         }
-        None => text == c.after,
-    }
+        None => text == value,
+    })
 }
 
 fn write(root: &Path, c: &FileChange, value: &str) -> Result<(), String> {
@@ -225,9 +240,9 @@ mod tests {
         assert_eq!(plan[0].key.as_deref(), Some("259:0 wbps"));
         assert_eq!((plan[0].before.as_str(), plan[0].after.as_str()), ("max", "40000000"));
         apply(&root, &plan[0]).unwrap();
-        assert!(holds(&root, &plan[0]));
+        assert!(holds(&root, &plan[0]).unwrap());
         revert(&root, &plan[0]).unwrap();
-        assert!(!holds(&root, &plan[0]));
+        assert!(!holds(&root, &plan[0]).unwrap());
         assert!(super::plan(kind, "app.scope", &root.join("app.scope"), Some(1000.0), None).is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }

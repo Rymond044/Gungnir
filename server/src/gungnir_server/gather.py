@@ -75,11 +75,13 @@ def evidence(
 
 def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], list[Value]]:
     rows = conn.execute(
-        "SELECT a.id, s.signal, s.entity, a.kind, a.detector, a.direction, a.started_at, a.ended_at,"
+        "SELECT a.id, s.signal, s.entity, a.kind, a.detector, a.direction, a.started_at,"
+        " coalesce(a.ended_at, a.observed_until),"
         " a.level, a.peak_score, a.workload_class, a.context, a.value FROM anomalies a"
         " JOIN series s ON s.id = a.series_id"
         " WHERE a.host_id = %(h)s AND a.replay_id IS NOT DISTINCT FROM %(r)s"
-        " AND a.started_at <= %(until)s AND (a.ended_at IS NULL OR a.ended_at >= %(early)s)"
+        " AND a.started_at <= %(until)s AND (coalesce(a.ended_at, a.observed_until) IS NULL OR"
+        " coalesce(a.ended_at, a.observed_until) >= %(early)s)"
         " ORDER BY a.started_at, a.id",
         {"h": host.id, "r": replay_id, "until": until, "early": early},
     ).fetchall()
@@ -126,7 +128,8 @@ def _processes(conn, host, base: Base, early, until) -> tuple[list[SeenProcess],
     """One seen process for each stretch of snapshots a process shows it in, at the
     first snapshot of the stretch; also how many snapshots there were."""
     rows = conn.execute(
-        "SELECT ts, pid, comm, state, cgroup FROM process_samples"
+        "SELECT ts, pid, comm, state, cgroup FROM (SELECT * FROM process_samples UNION SELECT *"
+        " FROM processes_kept) p"
         " WHERE host_id = %s AND ts >= %s AND ts <= %s ORDER BY ts",
         (host.id, early, until),
     ).fetchall()
