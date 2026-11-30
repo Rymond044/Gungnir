@@ -24,6 +24,7 @@ body {
 
 a {
   color: var(--text);
+  text-decoration: none;
 }
 a:hover {
   color: var(--blue);
@@ -79,8 +80,8 @@ th {
 }
 
 td {
-  padding: 7px 12px 7px 0;
-  border-top: 1px solid var(--divider);
+  padding: 10px 12px 10px 0;
+  border-top: 0;
   vertical-align: top;
 }
 
@@ -93,4 +94,8 @@ select {
   border-radius: 8px;
   background: var(--panel);
   max-width: 100%;
+}
+
+tbody > tr:nth-child(even) {
+  background: color-mix(in srgb, var(--ink) 2.5%, transparent);
 }

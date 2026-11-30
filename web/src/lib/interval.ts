@@ -27,6 +27,8 @@ export function useShownInterval(fallback: RangeKey, now: number): Shown {
   const range = fixed ? null : ((params.get('range') as RangeKey | null) ?? fallback)
   const update = (next: Record<string, string | null>) => {
     const q = new URLSearchParams(params)
+    q.delete('page')
+    q.delete('list_until')
     Object.entries(next).forEach(([k, v]) => (v === null ? q.delete(k) : q.set(k, v)))
     setParams(q, { replace: false })
   }

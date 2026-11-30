@@ -1,9 +1,11 @@
+import Pagination from '../components/Pagination'
+import { useClientPage } from '../lib/pagination'
 import * as Tabs from '@radix-ui/react-tabs'
 import { lazy, Suspense, useState } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { useKnowledge } from '../api/hooks'
 import type { Knowledge as KB } from '../api/types'
-import { Chip, Empty, Failure, Key, Loading, Panel, Source } from '../components/ui'
+import { CellText, NamedLink, Chip, Empty, Failure, Key, Loading, Panel, Source } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { formatNumber, formatValue } from '../lib/format'
 import { DOMAINS } from '../lib/knowledge'
@@ -137,6 +139,8 @@ function Causes({ k, host }: { k: KB; host: string }) {
   const match = (name: string, label: string | null, comment: string | null) =>
     !text ||
     [name, label ?? '', comment ?? '', causeNames[name] ?? ''].some((s) => s.toLowerCase().includes(text))
+  const filtered = k.causes.filter((c) => match(c.name, c.label, c.comment))
+  const page = useClientPage(filtered, q)
   return (
     <div className={ui.page}>
       <input
@@ -150,8 +154,9 @@ function Causes({ k, host }: { k: KB; host: string }) {
       {!k.causes.some((c) => match(c.name, c.label, c.comment)) && (
         <Empty>Причин по запросу не найдено.</Empty>
       )}
+      <Pagination {...page.props} name="Страницы причин" />
       {DOMAINS.map((domain) => {
-        const causes = k.causes.filter((c) => c.domain === domain && match(c.name, c.label, c.comment))
+        const causes = page.rows.filter((c) => c.domain === domain)
         if (causes.length === 0) return null
         return (
           <section key={domain} className={ui.page} style={{ gap: 10 }}>
@@ -196,6 +201,7 @@ function Signals({ k }: { k: KB }) {
       !text ||
       [s.name, signalNames[s.name] ?? '', s.comment ?? ''].some((x) => x.toLowerCase().includes(text)),
   )
+  const page = useClientPage(rows, q)
   return (
     <div className={ui.page}>
       <input
@@ -208,8 +214,9 @@ function Signals({ k }: { k: KB }) {
       />
       {rows.length === 0 && <Empty>Метрик по запросу не найдено.</Empty>}
       <Panel>
+        <Pagination {...page.props} name="Страницы метрик" />
         <div className={ui.scroll}>
-          <table style={{ minWidth: 860 }}>
+          <table className={ui.listTable} style={{ minWidth: 860 }}>
             <thead>
               <tr>
                 <th>метрика</th>
@@ -220,28 +227,38 @@ function Signals({ k }: { k: KB }) {
               </tr>
             </thead>
             <tbody>
-              {rows.map((s) => (
+              {page.rows.map((s) => (
                 <tr key={s.name}>
                   <td>
-                    {named(signalNames, s.name)}
-                    <div>
-                      <Key>{s.name}</Key>
-                    </div>
-                    {s.impact && <Chip tone="red">измеряет вред</Chip>}
-                  </td>
-                  <td>
-                    {named(resourceNames, s.resource)}
-                    {s.reflects.length > 0 && (
-                      <div className="muted" style={{ fontSize: 12 }}>
-                        отражает: {s.reflects.map((r) => named(resourceNames, r)).join(', ')}
+                    <CellText>
+                      {named(signalNames, s.name)}
+                      <div>
+                        <Key>{s.name}</Key>
                       </div>
-                    )}
+                      {s.impact && <Chip tone="red">измеряет вред</Chip>}
+                    </CellText>
                   </td>
-                  <td>{named(entityTypeNames, s.entity)}</td>
-                  <td>{named(unitNames, s.unit)}</td>
                   <td>
-                    {s.comment && <div>{s.comment}</div>}
-                    <Source source={s.source} grade={s.grade} />
+                    <CellText>
+                      {named(resourceNames, s.resource)}
+                      {s.reflects.length > 0 && (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          отражает: {s.reflects.map((r) => named(resourceNames, r)).join(', ')}
+                        </div>
+                      )}
+                    </CellText>
+                  </td>
+                  <td>
+                    <CellText>{named(entityTypeNames, s.entity)}</CellText>
+                  </td>
+                  <td>
+                    <CellText>{named(unitNames, s.unit)}</CellText>
+                  </td>
+                  <td>
+                    <CellText>
+                      {s.comment && <div>{s.comment}</div>}
+                      <Source source={s.source} grade={s.grade} />
+                    </CellText>
                   </td>
                 </tr>
               ))}
@@ -254,26 +271,36 @@ function Signals({ k }: { k: KB }) {
 }
 
 function Events({ k }: { k: KB }) {
+  const eventsPage = useClientPage(k.events)
+  const processesPage = useClientPage(k.processes)
+  const factsPage = useClientPage(k.facts)
   return (
     <div className={ui.page}>
       <Panel title="Типы событий" aside="ядро и журнал systemd">
-        <table>
+        <Pagination {...eventsPage.props} />
+        <table className={ui.listTable}>
           <tbody>
-            {k.events.map((e) => (
+            {eventsPage.rows.map((e) => (
               <tr key={e.name}>
                 <td>
-                  {named(eventNames, e.name, e.label)}
-                  <div>
-                    <Key>{e.name}</Key>
-                  </div>
+                  <CellText>
+                    {named(eventNames, e.name, e.label)}
+                    <div>
+                      <Key>{e.name}</Key>
+                    </div>
+                  </CellText>
                 </td>
-                <td className="muted">{e.emitted_by}</td>
+                <td className="muted">
+                  <CellText>{e.emitted_by}</CellText>
+                </td>
                 <td className="mono" style={{ overflowWrap: 'anywhere' }}>
-                  {e.message_id ?? e.pattern}
+                  <CellText>{e.message_id ?? e.pattern}</CellText>
                 </td>
                 <td>
-                  {e.comment && <div>{e.comment}</div>}
-                  <Source source={e.source} grade={e.grade} />
+                  <CellText>
+                    {e.comment && <div>{e.comment}</div>}
+                    <Source source={e.source} grade={e.grade} />
+                  </CellText>
                 </td>
               </tr>
             ))}
@@ -281,23 +308,30 @@ function Events({ k }: { k: KB }) {
         </table>
       </Panel>
       <Panel title="Симптомы процессов" aside="ищутся в снимках процессов">
-        <table>
+        <Pagination {...processesPage.props} />
+        <table className={ui.listTable}>
           <tbody>
-            {k.processes.map((p) => (
+            {processesPage.rows.map((p) => (
               <tr key={p.name}>
                 <td>
-                  {named(processNames, p.name, p.label)}
-                  <div>
-                    <Key>{p.name}</Key>
-                  </div>
+                  <CellText>
+                    {named(processNames, p.name, p.label)}
+                    <div>
+                      <Key>{p.name}</Key>
+                    </div>
+                  </CellText>
                 </td>
                 <td className="mono">
-                  {p.pattern}
-                  {p.state ? ` · ${p.state}` : ''}
+                  <CellText>
+                    {p.pattern}
+                    {p.state ? ` · ${p.state}` : ''}
+                  </CellText>
                 </td>
                 <td>
-                  {p.comment && <div>{p.comment}</div>}
-                  <Source source={p.source} grade={p.grade} />
+                  <CellText>
+                    {p.comment && <div>{p.comment}</div>}
+                    <Source source={p.source} grade={p.grade} />
+                  </CellText>
                 </td>
               </tr>
             ))}
@@ -305,20 +339,27 @@ function Events({ k }: { k: KB }) {
         </table>
       </Panel>
       <Panel title="Факты" aside="условия правил">
-        <table>
+        <Pagination {...factsPage.props} />
+        <table className={ui.listTable}>
           <tbody>
-            {k.facts.map((f) => (
+            {factsPage.rows.map((f) => (
               <tr key={f.name}>
                 <td>
-                  {named(factNames, f.name)}
-                  <div>
-                    <Key>{f.name}</Key>
-                  </div>
+                  <CellText>
+                    {named(factNames, f.name)}
+                    <div>
+                      <Key>{f.name}</Key>
+                    </div>
+                  </CellText>
                 </td>
-                <td className="mono">{f.values.join(', ')}</td>
+                <td className="mono">
+                  <CellText>{f.values.join(', ')}</CellText>
+                </td>
                 <td>
-                  {f.comment && <div>{f.comment}</div>}
-                  <Source source={f.source} grade={f.grade} />
+                  <CellText>
+                    {f.comment && <div>{f.comment}</div>}
+                    <Source source={f.source} grade={f.grade} />
+                  </CellText>
                 </td>
               </tr>
             ))}
@@ -330,6 +371,10 @@ function Events({ k }: { k: KB }) {
 }
 
 function Actions({ k, host }: { k: KB; host: string }) {
+  const policyPage = useClientPage(k.policy)
+  const actionsPage = useClientPage(k.actions)
+  const contraindicationsPage = useClientPage(k.contraindications)
+  const protectedPage = useClientPage(k.protected)
   return (
     <div className={ui.page}>
       <Panel
@@ -337,7 +382,8 @@ function Actions({ k, host }: { k: KB; host: string }) {
         aside="какое действие лечит какую причину; параметр — доля текущего потребления виновника"
       >
         <div className={ui.scroll}>
-          <table style={{ minWidth: 860 }}>
+          <Pagination {...policyPage.props} />
+          <table className={ui.listTable} style={{ minWidth: 860 }}>
             <thead>
               <tr>
                 <th>причина</th>
@@ -348,32 +394,44 @@ function Actions({ k, host }: { k: KB; host: string }) {
               </tr>
             </thead>
             <tbody>
-              {k.policy.map((p, i) => (
+              {policyPage.rows.map((p, i) => (
                 <tr key={i}>
                   <td>
-                    <Link to={`/hosts/${host}/knowledge/${p.cause}`}>{named(causeNames, p.cause)}</Link>
+                    <CellText>
+                      <NamedLink to={`/hosts/${host}/knowledge/${p.cause}`} label="О причине">
+                        {named(causeNames, p.cause)}
+                      </NamedLink>
+                    </CellText>
                   </td>
                   <td>
-                    {named(actionNames, p.action)}
-                    <div>
-                      <Key>{p.action}</Key>
-                    </div>
-                  </td>
-                  <td>
-                    {p.signal
-                      ? `${Math.round(p.share * 100)} % от ${named(signalNames, p.signal)}`
-                      : `вес ×${formatNumber(p.share)}`}
-                    {p.when && <div className="muted">если {named(signalNames, p.when)}</div>}
-                  </td>
-                  <td>{likelihoodNames[p.effectiveness] ?? p.effectiveness}</td>
-                  <td>
-                    {p.side_effects.map((s) => (
-                      <div key={s.effect}>
-                        {s.effect}{' '}
-                        <span className="muted">({likelihoodNames[s.likelihood] ?? s.likelihood})</span>
+                    <CellText>
+                      {named(actionNames, p.action)}
+                      <div>
+                        <Key>{p.action}</Key>
                       </div>
-                    ))}
-                    <Source source={p.source} />
+                    </CellText>
+                  </td>
+                  <td>
+                    <CellText>
+                      {p.signal
+                        ? `${Math.round(p.share * 100)} % от ${named(signalNames, p.signal)}`
+                        : `вес ×${formatNumber(p.share)}`}
+                      {p.when && <div className="muted">если {named(signalNames, p.when)}</div>}
+                    </CellText>
+                  </td>
+                  <td>
+                    <CellText>{likelihoodNames[p.effectiveness] ?? p.effectiveness}</CellText>
+                  </td>
+                  <td>
+                    <CellText>
+                      {p.side_effects.map((s) => (
+                        <div key={s.effect}>
+                          {s.effect}{' '}
+                          <span className="muted">({likelihoodNames[s.likelihood] ?? s.likelihood})</span>
+                        </div>
+                      ))}
+                      <Source source={p.source} />
+                    </CellText>
                   </td>
                 </tr>
               ))}
@@ -383,23 +441,30 @@ function Actions({ k, host }: { k: KB; host: string }) {
       </Panel>
       <div className={ui.grid}>
         <Panel title="Типы действий исполнителя">
-          <table>
+          <Pagination {...actionsPage.props} />
+          <table className={ui.listTable}>
             <tbody>
-              {k.actions.map((a) => (
+              {actionsPage.rows.map((a) => (
                 <tr key={a.name}>
                   <td>
-                    {named(actionNames, a.name, a.label)}
-                    <div>
-                      <Key>{a.name}</Key>
-                    </div>
+                    <CellText>
+                      {named(actionNames, a.name, a.label)}
+                      <div>
+                        <Key>{a.name}</Key>
+                      </div>
+                    </CellText>
                   </td>
                   <td className="muted">
-                    {named(resourceNames, a.resource)}
-                    {a.proportional && ', вес'}
+                    <CellText>
+                      {named(resourceNames, a.resource)}
+                      {a.proportional && ', вес'}
+                    </CellText>
                   </td>
                   <td>
-                    {a.comment && <div>{a.comment}</div>}
-                    <Source source={a.source} grade={a.grade} />
+                    <CellText>
+                      {a.comment && <div>{a.comment}</div>}
+                      <Source source={a.source} grade={a.grade} />
+                    </CellText>
                   </td>
                 </tr>
               ))}
@@ -407,21 +472,27 @@ function Actions({ k, host }: { k: KB; host: string }) {
           </table>
         </Panel>
         <Panel title="Противопоказания" aside="действия, которые не предлагаются для причины">
-          {k.contraindications.map((c) => (
+          <Pagination {...contraindicationsPage.props} />
+          {contraindicationsPage.rows.map((c) => (
             <div key={c.cause}>
-              <Link to={`/hosts/${host}/knowledge/${c.cause}`}>{named(causeNames, c.cause)}</Link>:{' '}
-              {c.actions.map((a) => named(actionNames, a)).join(', ')}
+              <NamedLink to={`/hosts/${host}/knowledge/${c.cause}`} label="О причине">
+                {named(causeNames, c.cause)}
+              </NamedLink>
+              : {c.actions.map((a) => named(actionNames, a)).join(', ')}
             </div>
           ))}
         </Panel>
         <Panel title="Защищённые сущности" aside="исполнитель их не трогает">
-          <table>
+          <Pagination {...protectedPage.props} />
+          <table className={ui.listTable}>
             <tbody>
-              {k.protected.map((p) => (
+              {protectedPage.rows.map((p) => (
                 <tr key={p.name}>
-                  <td>{named(protectedNames, p.name, p.label)}</td>
+                  <td>
+                    <CellText>{named(protectedNames, p.name, p.label)}</CellText>
+                  </td>
                   <td className="mono" style={{ overflowWrap: 'anywhere' }}>
-                    {[...p.units, ...p.commands].join(', ')}
+                    <CellText>{[...p.units, ...p.commands].join(', ')}</CellText>
                   </td>
                 </tr>
               ))}
@@ -434,23 +505,32 @@ function Actions({ k, host }: { k: KB; host: string }) {
 }
 
 function Expected({ k }: { k: KB }) {
+  const expectedPage = useClientPage(k.expected)
+  const workloadRulesPage = useClientPage(k.workload_rules)
   return (
     <div className={ui.page}>
       <Panel
         title="Ожидаемое поведение"
         aside="необычное, которое объясняет тип нагрузки; вред никогда не ожидаемый"
       >
-        <table>
+        <Pagination {...expectedPage.props} />
+        <table className={ui.listTable}>
           <tbody>
-            {k.expected.map((e, i) => (
+            {expectedPage.rows.map((e, i) => (
               <tr key={i}>
-                <td>{named(classNames, e.class)}</td>
                 <td>
-                  {e.signals.map((s) => named(signalNames, s)).join(', ')}: {directionNames[e.direction]}
-                  {e.members && <span className="muted"> · только у групп этого типа</span>}
+                  <CellText>{named(classNames, e.class)}</CellText>
                 </td>
                 <td>
-                  <Source source={e.source} />
+                  <CellText>
+                    {e.signals.map((s) => named(signalNames, s)).join(', ')}: {directionNames[e.direction]}
+                    {e.members && <span className="muted"> · только у групп этого типа</span>}
+                  </CellText>
+                </td>
+                <td>
+                  <CellText>
+                    <Source source={e.source} />
+                  </CellText>
                 </td>
               </tr>
             ))}
@@ -458,18 +538,23 @@ function Expected({ k }: { k: KB }) {
         </table>
       </Panel>
       <Panel title="Типы нагрузки" aside="правила, по которым хост относят к типу">
-        <table>
+        <Pagination {...workloadRulesPage.props} />
+        <table className={ui.listTable}>
           <tbody>
-            {k.workload_rules.map((r, i) => (
+            {workloadRulesPage.rows.map((r, i) => (
               <tr key={i}>
                 <td>
-                  {named(classNames, r.class)} <span className="muted">· приоритет {r.priority}</span>
+                  <CellText>
+                    {named(classNames, r.class)} <span className="muted">· приоритет {r.priority}</span>
+                  </CellText>
                 </td>
                 <td className="mono" style={{ overflowWrap: 'anywhere' }}>
-                  {[...r.command, ...r.unit, ...r.group].join(', ')}
+                  <CellText>{[...r.command, ...r.unit, ...r.group].join(', ')}</CellText>
                 </td>
                 <td>
-                  <Source source={r.source} />
+                  <CellText>
+                    <Source source={r.source} />
+                  </CellText>
                 </td>
               </tr>
             ))}
@@ -481,9 +566,11 @@ function Expected({ k }: { k: KB }) {
 }
 
 function Limits({ k }: { k: KB }) {
+  const limitsPage = useClientPage(k.limits)
   return (
     <Panel title="Пороги и уровни вреда" aside="фиксированные пределы детекции">
-      <table>
+      <Pagination {...limitsPage.props} />
+      <table className={ui.listTable}>
         <thead>
           <tr>
             <th>вид</th>
@@ -493,22 +580,32 @@ function Limits({ k }: { k: KB }) {
           </tr>
         </thead>
         <tbody>
-          {k.limits.map((l, i) => (
+          {limitsPage.rows.map((l, i) => (
             <tr key={i}>
-              <td>{l.kind === 'impact' ? <Chip tone="red">вред</Chip> : <Chip tone="ochre">порог</Chip>}</td>
               <td>
-                {named(signalNames, l.signal)}
-                <div>
-                  <Key>{l.signal}</Key>
-                </div>
+                <CellText>
+                  {l.kind === 'impact' ? <Chip tone="red">вред</Chip> : <Chip tone="ochre">порог</Chip>}
+                </CellText>
               </td>
               <td>
-                {l.above !== null
-                  ? `выше ${formatValue(l.signal, l.above)}`
-                  : `ниже ${formatValue(l.signal, l.below)}`}
+                <CellText>
+                  {named(signalNames, l.signal)}
+                  <div>
+                    <Key>{l.signal}</Key>
+                  </div>
+                </CellText>
               </td>
               <td>
-                <Source source={l.source} />
+                <CellText>
+                  {l.above !== null
+                    ? `выше ${formatValue(l.signal, l.above)}`
+                    : `ниже ${formatValue(l.signal, l.below)}`}
+                </CellText>
+              </td>
+              <td>
+                <CellText>
+                  <Source source={l.source} />
+                </CellText>
               </td>
             </tr>
           ))}
@@ -519,13 +616,15 @@ function Limits({ k }: { k: KB }) {
 }
 
 function Tests({ k, host }: { k: KB; host: string }) {
+  const testsPage = useClientPage(k.tests)
   if (k.tests.length === 0) return <Empty>Тестов нет.</Empty>
   return (
     <Panel
       title="Тесты базы знаний"
       aside="синтетические свидетельства и причина, которую должен назвать вывод"
     >
-      <table>
+      <Pagination {...testsPage.props} />
+      <table className={ui.listTable}>
         <thead>
           <tr>
             <th>случай</th>
@@ -534,40 +633,48 @@ function Tests({ k, host }: { k: KB; host: string }) {
           </tr>
         </thead>
         <tbody>
-          {k.tests.map((t) => (
+          {testsPage.rows.map((t) => (
             <tr key={t.name}>
               <td>
-                {t.name}
-                <div className="muted">{domainNames[t.domain] ?? t.domain}</div>
+                <CellText>
+                  {t.name}
+                  <div className="muted">{domainNames[t.domain] ?? t.domain}</div>
+                </CellText>
               </td>
               <td>
-                {t.expect ? (
-                  <>
-                    <Link to={`/hosts/${host}/knowledge/${t.expect}`}>{named(causeNames, t.expect)}</Link>
-                    {!t.harm && <span className="muted"> · никому не мешает</span>}
-                  </>
-                ) : (
-                  'ни одной причины, которая мешает'
-                )}
-                {t.within > 1 && <span className="muted"> · в первых {t.within}</span>}
-                {t.not.length > 0 && (
-                  <div className="muted">
-                    не выше порога: {t.not.map((c) => named(causeNames, c)).join(', ')}
-                  </div>
-                )}
+                <CellText>
+                  {t.expect ? (
+                    <>
+                      <NamedLink to={`/hosts/${host}/knowledge/${t.expect}`} label="О причине">
+                        {named(causeNames, t.expect)}
+                      </NamedLink>
+                      {!t.harm && <span className="muted"> · никому не мешает</span>}
+                    </>
+                  ) : (
+                    'ни одной причины, которая мешает'
+                  )}
+                  {t.within > 1 && <span className="muted"> · в первых {t.within}</span>}
+                  {t.not.length > 0 && (
+                    <div className="muted">
+                      не выше порога: {t.not.map((c) => named(causeNames, c)).join(', ')}
+                    </div>
+                  )}
+                </CellText>
               </td>
               <td style={{ fontSize: 13 }}>
-                {t.items.map((it, i) => (
-                  <div key={i}>
-                    {it.at} с:{' '}
-                    {named(
-                      it.kind === 'event' ? eventNames : it.kind === 'process' ? processNames : signalNames,
-                      it.name,
-                    )}
-                    {it.direction ? ` ${it.direction === 'up' ? '↑' : '↓'}` : ''} ·{' '}
-                    {roleNames[it.role] ?? it.role}
-                  </div>
-                ))}
+                <CellText>
+                  {t.items.map((it, i) => (
+                    <div key={i}>
+                      {it.at} с:{' '}
+                      {named(
+                        it.kind === 'event' ? eventNames : it.kind === 'process' ? processNames : signalNames,
+                        it.name,
+                      )}
+                      {it.direction ? ` ${it.direction === 'up' ? '↑' : '↓'}` : ''} ·{' '}
+                      {roleNames[it.role] ?? it.role}
+                    </div>
+                  ))}
+                </CellText>
               </td>
             </tr>
           ))}

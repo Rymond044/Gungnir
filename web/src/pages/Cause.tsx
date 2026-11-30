@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router'
 import { useKnowledge } from '../api/hooks'
 import type { RuleSymptom } from '../api/types'
-import { Chip, Empty, Failure, Key, Loading, Panel, Source, type Tone } from '../components/ui'
+import { NamedLink, Chip, Empty, Failure, Key, Loading, Panel, Source, type Tone } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { formatNumber, formatValue, symptomWindow } from '../lib/format'
 import { similar } from '../lib/knowledge'
@@ -80,7 +80,9 @@ export default function Cause() {
   return (
     <div className={ui.page}>
       <div className={ui.crumbs}>
-        <Link to={`/hosts/${host}/knowledge`}>База знаний</Link>
+        <Link className={ui.smallButton} to={`/hosts/${host}/knowledge`}>
+          База знаний
+        </Link>
         <span>/</span>
         <span>{domainNames[info.domain ?? ''] ?? info.domain}</span>
       </div>
@@ -195,7 +197,9 @@ export default function Cause() {
           ) : (
             close.map((c) => (
               <div key={c.cause} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                <Link to={`/hosts/${host}/knowledge/${c.cause}`}>{named(causeNames, c.cause)}</Link>
+                <NamedLink to={`/hosts/${host}/knowledge/${c.cause}`} label="О причине">
+                  {named(causeNames, c.cause)}
+                </NamedLink>
                 <span className="muted" style={{ fontSize: 13 }}>
                   общие: {c.shared.map(anyName).join(', ')}
                 </span>
@@ -231,7 +235,7 @@ function SymptomRow({ s, pos }: { s: RuleSymptom; pos: (t: number) => string }) 
       <div
         style={{
           padding: '8px 12px 8px 0',
-          borderTop: '1px solid var(--divider)',
+          borderTop: 0,
           display: 'flex',
           flexDirection: 'column',
           gap: 3,
@@ -250,7 +254,7 @@ function SymptomRow({ s, pos }: { s: RuleSymptom; pos: (t: number) => string }) 
         <Key>{s.names.join(' | ')}</Key>
         <Source source={s.source} grade={s.grade} />
       </div>
-      <div style={{ position: 'relative', borderTop: '1px solid var(--divider)', minHeight: 40 }}>
+      <div style={{ position: 'relative', borderTop: 0, minHeight: 40 }}>
         <span
           style={{
             position: 'absolute',

@@ -45,7 +45,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 12px 14px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius);
   background: var(--panel);
   text-decoration: none;
@@ -71,7 +71,7 @@
 .search {
   min-height: 34px;
   padding: 0 10px;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: 8px;
   background: var(--panel);
   font: inherit;

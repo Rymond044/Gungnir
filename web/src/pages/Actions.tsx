@@ -1,5 +1,7 @@
+import Pagination from '../components/Pagination'
+import { pageInterval, usePagination } from '../lib/pagination'
 import { Link, useLocation, useParams } from 'react-router'
-import { useActions, useAsk, useOverview } from '../api/hooks'
+import { useAction, useActionPage, useAsk, useOverview } from '../api/hooks'
 import type { Action } from '../api/types'
 import Entity from '../components/Entity'
 import ActionVerification from '../components/ActionVerification'
@@ -22,7 +24,21 @@ export default function Actions() {
   const now = useNow()
   const shown = useShownInterval('7d', now)
   const overview = useOverview(host)
-  const actions = useActions(host, shown.interval, shown.live)
+  const location = useLocation()
+  const linkedId = /^#action-(\d+)$/.exec(location.hash)?.[1]
+  const pagination = usePagination()
+  const actions = useActionPage(
+    host,
+    {
+      ...pageInterval(shown.interval, pagination.anchor),
+      limit: pagination.size,
+      offset: pagination.offset,
+    },
+    shown.live,
+    !linkedId,
+  )
+  const linked = useAction(host, linkedId ? Number(linkedId) : null)
+  const displayed = linkedId ? (linked.data ? [linked.data] : []) : actions.data?.rows
   const ask = useAsk(host)
   const offset = overview.data?.host.utc_offset_s ?? null
 
@@ -30,23 +46,36 @@ export default function Actions() {
     <div className={ui.page}>
       <div className={ui.head}>
         <h1>Действия</h1>
-        <span className="muted">что исполнитель изменил по подтверждению, помогло ли и когда откатит</span>
       </div>
+      {linkedId && (
+        <Link className={ui.button} to={`/hosts/${host}/actions`}>
+          Все действия
+        </Link>
+      )}
       <div className={ui.head}>
         <RangePicker shown={shown} offset={offset} now={now} ranges={['24h', '7d', '30d']} />
       </div>
       <Panel>
-        {actions.isPending ? (
+        {!linkedId && actions.data && (
+          <Pagination
+            {...pagination}
+            total={actions.data.total}
+            size={actions.data.limit}
+            page={actions.data.offset / actions.data.limit + 1}
+            busy={actions.isPlaceholderData}
+          />
+        )}
+        {(linkedId ? linked.isPending : actions.isPending) ? (
           <Loading />
-        ) : actions.isError ? (
-          <Failure error={actions.error} />
-        ) : actions.data.length === 0 ? (
+        ) : (linkedId ? linked.isError : actions.isError) ? (
+          <Failure error={linked.error ?? actions.error} />
+        ) : displayed?.length === 0 ? (
           <Empty>
             За это время ничего не применялось. Действия появляются, когда оператор подтверждает предложение
             инцидента.
           </Empty>
         ) : (
-          <table className={ui.fixed}>
+          <table className={ui.actionTable}>
             <colgroup>
               <col style={{ width: 150 }} />
               <col />
@@ -62,7 +91,7 @@ export default function Actions() {
               </tr>
             </thead>
             <tbody>
-              {actions.data.map((a) => (
+              {displayed?.map((a) => (
                 <Row
                   key={a.id}
                   a={a}
@@ -98,7 +127,7 @@ function Row({
   onAsk: (op: 'revert' | 'keep') => void
 }) {
   const location = useLocation()
-  const live = a.state === 'applied' || a.state === 'kept'
+  const live = a.state === 'queued' || a.state === 'applied' || a.state === 'kept'
   const canKeep = a.state === 'applied' && (a.outcome === 'worked' || a.outcome === 'nothing_to_judge')
   const verifyAt = a.applied_at ? ms(a.applied_at) + a.verify_after_s * 1000 : null
   return (
@@ -106,22 +135,27 @@ function Row({
       <td className="mono">
         {dayClock(ms(a.confirmed_at), offset, now)}
         <div className="muted" style={{ fontSize: 12.5 }}>
-          {a.confirmed_by}
+          Решение принял: {a.confirmed_by}
         </div>
       </td>
       <td>
         <div>
-          <b>{named(actionNames, a.action)}</b> <Key>{a.action}</Key> для <Entity entity={a.target} />
+          <b>{named(actionNames, a.action)}</b> для <Entity entity={a.target} />
         </div>
-        <div className="muted" style={{ fontSize: 13 }}>
-          {limitText(a.action, a.value, a.share)} · против «{named(causeNames, a.cause)}» ·{' '}
-          <Link to={`/hosts/${host}/incidents/${a.incident_id}`}>инцидент {a.incident_id}</Link>
+        <div className={ui.actionMeta}>
+          <span>
+            {limitText(a.action, a.value, a.share)} · против «{named(causeNames, a.cause)}»
+          </span>
+          <Link className={ui.smallButton} to={`/hosts/${host}/incidents/${a.incident_id}`}>
+            Инцидент {a.incident_id}
+          </Link>
         </div>
         <details
           open={location.hash === `#action-${a.id}` || undefined}
           style={{ fontSize: 13, marginTop: 4 }}
         >
-          <summary className="muted">журнал</summary>
+          <summary>Подробности</summary>
+          <Key>{a.action}</Key>
           <ActionSteps action={a} offset={offset} now={now} />
           <ActionVerification action={a} host={host} offset={offset} now={now} />
           {a.files && a.files.length > 0 && (
@@ -149,13 +183,16 @@ function Row({
         </details>
       </td>
       <td>
-        <Chip tone={actionStates[a.state].tone}>{actionStates[a.state].label}</Chip>{' '}
-        {a.outcome && (
-          <span title={outcomes[a.outcome].title}>
-            <Chip tone={outcomes[a.outcome].tone}>{outcomes[a.outcome].label}</Chip>
-          </span>
-        )}
+        <div className={ui.statusBadges}>
+          <Chip tone={actionStates[a.state].tone}>{actionStates[a.state].label}</Chip>
+          {a.outcome && (
+            <span title={outcomes[a.outcome].title}>
+              <Chip tone={outcomes[a.outcome].tone}>{outcomes[a.outcome].label}</Chip>
+            </span>
+          )}
+        </div>
         <div className="muted" style={{ fontSize: 12.5 }}>
+          {a.early_outcome && !a.outcome && <div>Предварительно: {outcomes[a.early_outcome].label}</div>}
           {a.state === 'applied' && !a.outcome && verifyAt !== null && (
             <div>проверка в {dayClock(verifyAt, offset, now)}</div>
           )}
@@ -170,15 +207,15 @@ function Row({
           {(a.state === 'refused' || a.state === 'reverted') && a.reason && <div>{reasonText(a.reason)}</div>}
         </div>
       </td>
-      <td>
-        {live && (
-          <div style={{ display: 'flex', gap: 6 }}>
+      {live && (
+        <td className={ui.actionControls}>
+          <div className={ui.controls}>
             <button
               className={ui.button}
               disabled={busy || a.asked === 'revert'}
               onClick={() => onAsk('revert')}
             >
-              Откатить
+              {a.state === 'queued' ? 'Отменить' : 'Откатить'}
             </button>
             {canKeep && (
               <button
@@ -191,8 +228,8 @@ function Row({
               </button>
             )}
           </div>
-        )}
-      </td>
+        </td>
+      )}
     </tr>
   )
 }

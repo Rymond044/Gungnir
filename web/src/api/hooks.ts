@@ -1,3 +1,4 @@
+import type { Page } from '../lib/pagination'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { get, post } from './client'
 import type {
@@ -20,9 +21,8 @@ import type {
   Span,
 } from './types'
 
-// The agent sends a batch every 10 s: polling faster finds nothing new
-// (ADR 0051).
-export const LIVE_MS = 10_000
+// Telemetry arrives every sampling interval; action state has its own faster poll.
+export const LIVE_MS = 5_000
 
 export interface Interval {
   since: string
@@ -77,6 +77,7 @@ export function useContext(host: string, interval: Interval) {
 }
 
 export interface RecordFilter {
+  exclude?: number
   since?: string
   until?: string
   open?: boolean
@@ -87,6 +88,7 @@ export interface RecordFilter {
   /** Records of one incident, whenever they were. */
   incident?: number
   limit?: number
+  offset?: number
 }
 
 export function useAnomalies(host: string, filter: RecordFilter, enabled = true) {
@@ -170,7 +172,7 @@ export function useIncident(host: string, id: string) {
   return useQuery({
     queryKey: ['incident', host, id],
     queryFn: () => get<Incident>(`/hosts/${host}/incidents/${id}`),
-    refetchInterval: LIVE_MS,
+    refetchInterval: 1_000,
   })
 }
 
@@ -178,7 +180,7 @@ export function useIncidentActions(host: string, id: string) {
   return useQuery({
     queryKey: ['incident', host, id, 'actions'],
     queryFn: () => get<Action[]>(`/hosts/${host}/incidents/${id}/actions`),
-    refetchInterval: LIVE_MS,
+    refetchInterval: 1_000,
   })
 }
 
@@ -192,16 +194,19 @@ export function useDecision(host: string, incident: number) {
       void client.invalidateQueries({ queryKey: ['incident', host] })
       void client.invalidateQueries({ queryKey: ['incidents', host] })
       void client.invalidateQueries({ queryKey: ['overview', host] })
+      void client.invalidateQueries({ queryKey: ['actions', host] })
+      void client.invalidateQueries({ queryKey: ['incident-actions', host] })
     },
   })
 }
 
-export function useActions(host: string, interval: Interval, live: boolean) {
+export function useActions(host: string, interval: Interval, live: boolean, enabled = true) {
   return useQuery({
     queryKey: ['actions', host, interval],
     queryFn: () => get<Action[]>(`/hosts/${host}/actions`, { ...interval }),
-    refetchInterval: live ? LIVE_MS : false,
+    refetchInterval: live ? 1_000 : false,
     placeholderData: keepPreviousData,
+    enabled,
   })
 }
 
@@ -220,4 +225,63 @@ export function useAsk(host: string) {
 
 export function useMe() {
   return useQuery({ queryKey: ['me'], queryFn: () => get<Account>('/auth/me'), staleTime: 60_000 })
+}
+
+export function useAction(host: string, id: number | null) {
+  return useQuery({
+    queryKey: ['action', host, id],
+    queryFn: () => get<Action>(`/hosts/${host}/actions/${id}`),
+    enabled: id !== null,
+    refetchInterval: 1_000,
+  })
+}
+
+export interface IncidentRecords extends Page<RecordRow> {
+  total: number
+  anomalies: number
+  impact: number
+  rows: RecordRow[]
+  causal: number[]
+}
+export function useIncidentRecords(host: string, id: number, offset: number, limit = 25) {
+  return useQuery({
+    queryKey: ['incident-records', host, id, offset, limit],
+    queryFn: () => get<IncidentRecords>(`/hosts/${host}/incidents/${id}/records`, { offset, limit }),
+    refetchInterval: LIVE_MS,
+  })
+}
+
+export function useRecordPage(host: string, filter: RecordFilter) {
+  return useQuery({
+    queryKey: ['anomalies', host, 'page', filter],
+    queryFn: () => get<Page<RecordRow>>(`/hosts/${host}/anomalies`, { ...filter, paginated: true }),
+    refetchInterval: LIVE_MS,
+    placeholderData: keepPreviousData,
+  })
+}
+export function useIncidentPage(
+  host: string,
+  filter: Interval & { limit: number; offset: number },
+  live: boolean,
+) {
+  return useQuery({
+    queryKey: ['incidents', host, 'page', filter],
+    queryFn: () => get<Page<IncidentSummary>>(`/hosts/${host}/incidents`, { ...filter, paginated: true }),
+    refetchInterval: live ? LIVE_MS : false,
+    placeholderData: keepPreviousData,
+  })
+}
+export function useActionPage(
+  host: string,
+  filter: Interval & { limit: number; offset: number },
+  live: boolean,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: ['actions', host, 'page', filter],
+    queryFn: () => get<Page<Action>>(`/hosts/${host}/actions`, { ...filter, paginated: true }),
+    enabled,
+    refetchInterval: live ? 1_000 : false,
+    placeholderData: keepPreviousData,
+  })
 }

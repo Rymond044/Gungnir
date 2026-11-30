@@ -68,7 +68,7 @@
   gap: 4px 10px;
   align-items: start;
   padding: 7px 0;
-  border-top: 1px solid var(--divider);
+  border-top: 0;
 }
 
 .symMain {

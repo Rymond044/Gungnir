@@ -1,4 +1,3 @@
-import { Link } from 'react-router'
 import type { FoundSymptom, Hypothesis as H, PolicyAction } from '../api/types'
 import { confidence, dayClock, formatNumber, symptomWindow } from '../lib/format'
 import {
@@ -14,7 +13,7 @@ import {
 } from '../lib/names'
 import Evidence from './Evidence'
 import styles from './Hypothesis.module.css'
-import { Chip, Key, Source, type Tone } from './ui'
+import { Chip, Key, NamedLink, Source, type Tone } from './ui'
 import Entity from './Entity'
 
 const CHECK = 'M3 8.5l3 3 7-7'
@@ -115,9 +114,9 @@ export default function Hypothesis({
     <div className={styles.card}>
       <div className={styles.top}>
         {rank !== undefined && <span className={styles.rank}>{rank}.</span>}
-        <Link to={`/hosts/${host}/knowledge/${h.cause}`} className={styles.cause}>
+        <NamedLink to={`/hosts/${host}/knowledge/${h.cause}`} label="О причине" nameClassName={styles.cause}>
           {named(causeNames, h.cause)}
-        </Link>
+        </NamedLink>
         <Key>{h.cause}</Key>
         {h.expected && <Chip tone="green">ожидаемое поведение</Chip>}
         <span

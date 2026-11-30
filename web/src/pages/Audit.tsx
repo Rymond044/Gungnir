@@ -1,5 +1,7 @@
+import Pagination from '../components/Pagination'
+import { useClientPage } from '../lib/pagination'
 import { useEffect, useState } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { useAudit, useOverview } from '../api/hooks'
 import type { Command, ExplainedStretch, Lane, OpenStretch, Stretch } from '../api/types'
 import Entity from '../components/Entity'
@@ -8,7 +10,7 @@ import Hypothesis, { Actions } from '../components/Hypothesis'
 import RangePicker from '../components/RangePicker'
 import type { Mark } from '../components/Chart'
 import SignalChart, { type SeriesSpec } from '../components/SignalChart'
-import { Chip, Empty, Failure, Key, Loading, Panel, Segmented, Source } from '../components/ui'
+import { NamedLink, Chip, Empty, Failure, Key, Loading, Panel, Segmented, Source } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { confidence, dayClock, formatBytes, formatNumber, formatValue } from '../lib/format'
 import { folded } from '../lib/audit'
@@ -68,15 +70,43 @@ export default function Audit() {
   // Opened from a record: show the stretch that holds it.
   const record = params.get('record')
   const target = record ? all.find(({ s }) => holds(s, record))?.id : undefined
+  const picked = all.filter(({ s }) => (lane === 'all' || s.lane === lane) && (!harmOnly || s.harm))
+  const newest = (a: { s: Stretch }, b: { s: Stretch }) => b.s.start - a.s.start
+  const ordered = [
+    ...picked.filter(({ s }) => s.harm).sort(newest),
+    ...picked.filter(({ s }) => !s.harm).sort(newest),
+  ]
+  const page = useClientPage(
+    ordered,
+    `${lane}:${harmOnly}:${shown.range}:${params.get('since')}:${params.get('until')}`,
+  )
+  const targetIndex = target ? ordered.findIndex((item) => item.id === target) : -1
+  const revealPage = targetIndex >= 0 ? Math.floor(targetIndex / page.props.size) + 1 : null
+  const [scrollTarget, setScrollTarget] = useState<string | null>(null)
+  const revealCard = (id: string) => {
+    const index = ordered.findIndex((item) => item.id === id)
+    if (index < 0) return
+    page.props.onPage(Math.floor(index / page.props.size) + 1)
+    setHovered(id)
+    setScrollTarget(id)
+  }
+  useEffect(() => {
+    if (scrollTarget && page.rows.some((item) => item.id === scrollTarget)) {
+      document.getElementById(scrollTarget)?.scrollIntoView({ block: 'start' })
+      setScrollTarget(null)
+    }
+  }, [scrollTarget, page.rows])
+  const changePage = page.props.onPage
+  useEffect(() => {
+    if (revealPage !== null) changePage(revealPage)
+  }, [changePage, revealPage])
+  const hurt = page.rows.filter(({ s }) => s.harm)
+  const quiet = page.rows.filter(({ s }) => !s.harm)
   useEffect(() => {
     if (!target) return
     setHovered(target)
     document.getElementById(target)?.scrollIntoView({ block: 'start' })
-  }, [target])
-  const picked = all.filter(({ s }) => (lane === 'all' || s.lane === lane) && (!harmOnly || s.harm))
-  const newest = (a: { s: Stretch }, b: { s: Stretch }) => b.s.start - a.s.start
-  const hurt = picked.filter(({ s }) => s.harm).sort(newest)
-  const quiet = picked.filter(({ s }) => !s.harm).sort(newest)
+  }, [target, page.props.page])
 
   return (
     <div className={ui.page}>
@@ -102,11 +132,13 @@ export default function Audit() {
                 memory={overview.data.memory_bytes}
                 span={span}
                 live={shown.live}
+                selectedRange={shown.range}
                 offset={offset}
                 onSelect={shown.setSpan}
                 stretches={picked.filter(({ s }) => s.lane === l)}
                 hovered={hovered}
                 onHover={setHovered}
+                onReveal={revealCard}
                 now={now}
               />
             ))}
@@ -151,6 +183,8 @@ export default function Audit() {
           только то, что мешало
         </label>
       </div>
+
+      <Pagination {...page.props} name="Страницы эпизодов" />
 
       {audit.isPending ? (
         <Loading />
@@ -259,11 +293,13 @@ function LaneChart({
   memory,
   span,
   live,
+  selectedRange,
   offset,
   onSelect,
   stretches,
   hovered,
   onHover,
+  onReveal,
   now,
 }: {
   lane: Exclude<Lane, 'other'>
@@ -273,11 +309,13 @@ function LaneChart({
   memory: number | null
   span: { since: string; until: string }
   live: boolean
+  selectedRange: string | null
   offset: number | null
   onSelect: (a: number, b: number) => void
   stretches: { s: Stretch; id: string; n: number }[]
   hovered: string | null
   onHover: (id: string | null) => void
+  onReveal: (id: string) => void
   now: number
 }) {
   const g = LANE_SERIES[lane](device ?? '', memory)
@@ -293,13 +331,13 @@ function LaneChart({
   }))
   return (
     <div className={styles.lane}>
-      <Link
-        to={metricLink(host, g.series, live ? {} : span)}
-        className={styles.laneTitle}
-        title="Открыть крупно"
+      <NamedLink
+        to={metricLink(host, g.series, live && selectedRange ? { range: selectedRange } : span)}
+        nameClassName={styles.laneTitle}
+        label="График"
       >
         {title}
-      </Link>
+      </NamedLink>
       <div>
         <SignalChart
           host={host}
@@ -316,9 +354,7 @@ function LaneChart({
           marks={marks}
           withLimits={false}
           onMark={onHover}
-          onMarkClick={(id) =>
-            document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }
+          onMarkClick={onReveal}
         />
       </div>
     </div>
@@ -380,7 +416,10 @@ function Card({
         <span className={styles.cardTitle}>
           {s.kind === 'explained' ? (
             <>
-              <Link to={`/hosts/${host}/knowledge/${s.cause}`}>{titleOf(s)}</Link> <Key>{s.cause}</Key>
+              <NamedLink to={`/hosts/${host}/knowledge/${s.cause}`} label="О причине">
+                {titleOf(s)}
+              </NamedLink>{' '}
+              <Key>{s.cause}</Key>
             </>
           ) : (
             titleOf(s)

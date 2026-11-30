@@ -1,10 +1,12 @@
+import Pagination from '../components/Pagination'
+import { pageInterval, usePagination } from '../lib/pagination'
 import { Link, useParams } from 'react-router'
-import { useAnomalies, useAnomaly, useOverview } from '../api/hooks'
+import { useAnomalies, useRecordPage, useAnomaly, useOverview } from '../api/hooks'
 import type { RecordRow } from '../api/types'
 import Entity from '../components/Entity'
 import RecordChip from '../components/RecordChip'
 import SignalChart from '../components/SignalChart'
-import { Chip, Empty, Failure, Key, Loading, Panel } from '../components/ui'
+import { CellText, RecordButton, Chip, Empty, Failure, Key, Loading, Panel } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { against } from '../lib/basis'
 import { dayClock, duration, formatValue, ms } from '../lib/format'
@@ -85,7 +87,9 @@ export default function Anomaly() {
   return (
     <div className={ui.page}>
       <div className={ui.crumbs}>
-        <Link to={`/hosts/${host}/anomalies`}>Журнал аномалий</Link>
+        <Link className={ui.smallButton} to={`/hosts/${host}/anomalies`}>
+          Журнал аномалий
+        </Link>
         <span>/</span>
         <span>{r.id}</span>
       </div>
@@ -111,6 +115,15 @@ export default function Anomaly() {
         </Link>
       </div>
 
+      {(r.related_incidents ?? (r.incident_id ? [r.incident_id] : [])).length > 0 && (
+        <Panel title="Связанные инциденты">
+          {(r.related_incidents ?? [r.incident_id!]).map((id) => (
+            <Link key={id} className={ui.button} to={`/hosts/${host}/incidents/${id}`}>
+              Инцидент {id}
+            </Link>
+          ))}
+        </Panel>
+      )}
       <Panel
         title="Метрика вокруг записи"
         aside={
@@ -172,7 +185,9 @@ export default function Anomaly() {
             <span>инцидент</span>
             <span>
               {r.incident_id ? (
-                <Link to={`/hosts/${host}/incidents/${r.incident_id}`}>№ {r.incident_id}</Link>
+                <Link className={ui.smallButton} to={`/hosts/${host}/incidents/${r.incident_id}`}>
+                  № {r.incident_id}
+                </Link>
               ) : (
                 'не входит: в это время никому не мешали'
               )}
@@ -218,39 +233,78 @@ function Neighbours(props: {
     since: new Date(props.now - 7 * 86400_000).toISOString(),
     until: new Date(props.now).toISOString(),
   }
-  const others = useAnomalies(props.host, { ...week, signal: props.signal, entity: props.entity, limit: 50 })
-  const rows = (others.data ?? []).filter((o) => o.id !== props.self)
+  const pagination = usePagination()
+  const others = useRecordPage(props.host, {
+    ...pageInterval(week, pagination.anchor),
+    signal: props.signal,
+    entity: props.entity,
+    exclude: props.self,
+    limit: pagination.size,
+    offset: pagination.offset,
+  })
+  const rows = others.data?.rows ?? []
   return (
     <Panel title="Другие записи этой метрики" aside="7 дней">
-      {rows.length === 0 ? (
+      {others.data && (
+        <Pagination
+          {...pagination}
+          total={others.data.total}
+          size={others.data.limit}
+          page={others.data.offset / others.data.limit + 1}
+          busy={others.isPlaceholderData}
+        />
+      )}
+      {others.isPending ? (
+        <Loading />
+      ) : others.isError ? (
+        <Failure error={others.error} />
+      ) : rows.length === 0 ? (
         <Empty>Других записей нет.</Empty>
       ) : (
-        <table className={ui.fixed}>
-          <colgroup>
-            <col style={{ width: 150 }} />
-            <col />
-            <col style={{ width: 110 }} />
-            <col style={{ width: 170 }} />
-            <col style={{ width: 150 }} />
-          </colgroup>
-          <tbody>
-            {rows.map((o) => (
-              <tr key={o.id} className={ui.tableRow}>
-                <td className="mono">
-                  <Link to={`/hosts/${props.host}/anomalies/${o.id}`}>
-                    {dayClock(ms(o.started_at), props.offset, props.now)}
-                  </Link>
-                </td>
-                <td>{detectorName(o.detector)}</td>
-                <td>{directionNames[o.direction]}</td>
-                <td className="mono">{scoreText(o)}</td>
-                <td className="muted">
-                  {o.ended_at ? duration((ms(o.ended_at) - ms(o.started_at)) / 1000) : 'открыта'}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className={ui.scroll}>
+          <table className={`${ui.fixed} ${ui.listTable}`} style={{ minWidth: 1020 }}>
+            <colgroup>
+              <col style={{ width: 170 }} />
+              <col style={{ width: 150 }} />
+              <col />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 170 }} />
+              <col style={{ width: 150 }} />
+            </colgroup>
+            <tbody>
+              {rows.map((o) => (
+                <tr key={o.id} className={ui.tableRow}>
+                  <td>
+                    <CellText>
+                      <RecordButton host={props.host} id={o.id} kind={o.kind} />
+                    </CellText>
+                  </td>
+                  <td className="mono">
+                    <CellText>
+                      <Link to={`/hosts/${props.host}/anomalies/${o.id}`}>
+                        {dayClock(ms(o.started_at), props.offset, props.now)}
+                      </Link>
+                    </CellText>
+                  </td>
+                  <td>
+                    <CellText>{detectorName(o.detector)}</CellText>
+                  </td>
+                  <td>
+                    <CellText>{directionNames[o.direction]}</CellText>
+                  </td>
+                  <td className="mono">
+                    <CellText>{scoreText(o)}</CellText>
+                  </td>
+                  <td className="muted">
+                    <CellText>
+                      {o.ended_at ? duration((ms(o.ended_at) - ms(o.started_at)) / 1000) : 'открыта'}
+                    </CellText>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </Panel>
   )

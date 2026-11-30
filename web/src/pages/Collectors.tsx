@@ -1,6 +1,8 @@
+import Pagination from '../components/Pagination'
+import { useClientPage } from '../lib/pagination'
 import { useParams } from 'react-router'
 import { useOverview } from '../api/hooks'
-import { Chip, Failure, Key, Loading, Panel } from '../components/ui'
+import { CellText, Chip, Failure, Key, Loading, Panel } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { age, dayClock, ms } from '../lib/format'
 import { collectorNames, collectorStates, factNames, named } from '../lib/names'
@@ -14,6 +16,8 @@ export default function Collectors() {
   const { host = '' } = useParams()
   const overview = useOverview(host)
   const now = useNow()
+  const collectors = useClientPage(overview.data?.collectors ?? [])
+  const facts = useClientPage(overview.data?.facts ?? [])
   if (overview.isPending) return <Loading />
   if (overview.isError) return <Failure error={overview.error} />
   const o = overview.data
@@ -22,19 +26,33 @@ export default function Collectors() {
   return (
     <div className={ui.page}>
       <div className={ui.head}>
-        <h1>Коллекторы и факты</h1>
+        <h1>Диагностика системы</h1>
         <span className="muted">
           агент {o.host.agent_version ?? '—'}
           {o.host.agent_started_at && `, запущен ${dayClock(ms(o.host.agent_started_at), offset, now)}`}
           {o.host.dropped_rows > 0 && `, потеряно строк при переполнении буфера: ${o.host.dropped_rows}`}
         </span>
       </div>
-      <Panel
-        title="Коллекторы"
-        aside="при старте агент выбирает основной источник, иначе запасной, иначе отключает коллектор"
-      >
+      <Panel title="Актуальность данных">
+        <dl className={ui.facts}>
+          {(
+            [
+              ['Связь с агентом', o.host.last_seen_at],
+              ['Замеры', o.samples_at],
+              ['Детекция', o.detection_at],
+              ['Диагностика', o.diagnosis_at],
+            ] as const
+          ).map(([label, at]) => (
+            <div key={label}>
+              <b>{label}</b>: {at ? age(Math.max(0, (now - ms(at)) / 1000)) : 'нет данных'}
+            </div>
+          ))}
+        </dl>
+      </Panel>
+      <Panel title="Коллекторы">
+        <Pagination {...collectors.props} />
         <div className={ui.scroll}>
-          <table>
+          <table className={ui.listTable}>
             <thead>
               <tr>
                 <th>коллектор</th>
@@ -44,19 +62,23 @@ export default function Collectors() {
               </tr>
             </thead>
             <tbody>
-              {o.collectors.map((c) => (
+              {collectors.rows.map((c) => (
                 <tr key={c.collector}>
                   <td>
-                    {named(collectorNames, c.collector)} <Key>{c.collector}</Key>
+                    <CellText>
+                      {named(collectorNames, c.collector)} <Key>{c.collector}</Key>
+                    </CellText>
                   </td>
                   <td>
-                    <Chip tone={TONE[c.state]}>{collectorStates[c.state]}</Chip>
+                    <CellText>
+                      <Chip tone={TONE[c.state]}>{collectorStates[c.state]}</Chip>
+                    </CellText>
                   </td>
                   <td className="mono" style={{ overflowWrap: 'anywhere' }}>
-                    {c.origin ?? '—'}
+                    <CellText>{c.origin ?? '—'}</CellText>
                   </td>
                   <td className="muted" style={{ overflowWrap: 'anywhere' }}>
-                    {c.reason ? osError(c.reason) : ''}
+                    <CellText>{c.reason ? osError(c.reason) : ''}</CellText>
                   </td>
                 </tr>
               ))}
@@ -64,8 +86,9 @@ export default function Collectors() {
           </table>
         </div>
       </Panel>
-      <Panel title="Факты" aside="условия, которые проверяют правила базы знаний">
-        <table>
+      <Panel title="Факты">
+        <Pagination {...facts.props} />
+        <table className={ui.listTable}>
           <thead>
             <tr>
               <th>факт</th>
@@ -75,16 +98,24 @@ export default function Collectors() {
             </tr>
           </thead>
           <tbody>
-            {o.facts.map((f) => (
+            {facts.rows.map((f) => (
               <tr key={`${f.name}${f.entity}`}>
                 <td>
-                  {named(factNames, f.name)} <Key>{f.name}</Key>
+                  <CellText>
+                    {named(factNames, f.name)} <Key>{f.name}</Key>
+                  </CellText>
                 </td>
                 <td>
-                  <Entity entity={f.entity} />
+                  <CellText>
+                    <Entity entity={f.entity} />
+                  </CellText>
                 </td>
-                <td className="mono">{f.value}</td>
-                <td className="muted">{age((now - ms(f.ts)) / 1000)}</td>
+                <td className="mono">
+                  <CellText>{f.value}</CellText>
+                </td>
+                <td className="muted">
+                  <CellText>{age((now - ms(f.ts)) / 1000)}</CellText>
+                </td>
               </tr>
             ))}
           </tbody>

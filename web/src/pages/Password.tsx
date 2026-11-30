@@ -77,7 +77,11 @@ export default function Password() {
         <button className={`${ui.button} ${ui.primary}`} disabled={busy || mismatch}>
           Сменить
         </button>
-        {me.data && !me.data.must_change && <Link to="/">Отмена</Link>}
+        {me.data && !me.data.must_change && (
+          <Link className={ui.button} to="/">
+            Отмена
+          </Link>
+        )}
         {error !== null && <Failure error={error} />}
       </form>
     </div>

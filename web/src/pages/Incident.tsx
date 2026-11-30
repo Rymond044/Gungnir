@@ -1,15 +1,29 @@
+import Pagination from '../components/Pagination'
+import { useClientPage, usePagination } from '../lib/pagination'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
-import { useAnomalies, useDecision, useIncident, useOverview } from '../api/hooks'
+import { useActions, useIncidentRecords, useDecision, useIncident, useOverview } from '../api/hooks'
 import type { Incident as IncidentData, IncidentHypothesis, Proposal } from '../api/types'
 import Entity from '../components/Entity'
 import IncidentSteps from '../components/IncidentSteps'
 import Confidence from '../components/Confidence'
 import Hypothesis from '../components/Hypothesis'
 import RecordChip from '../components/RecordChip'
-import { Chip, Empty, Failure, Key, Loading, Panel, Source, type Tone } from '../components/ui'
+import {
+  CellText,
+  RecordButton,
+  NamedLink,
+  Chip,
+  Empty,
+  Failure,
+  Key,
+  Loading,
+  Panel,
+  Source,
+  type Tone,
+} from '../components/ui'
 import ui from '../components/ui.module.css'
-import { actionStates, outcomes } from '../lib/actions'
+import { actionStates, outcomes, sideEffectText } from '../lib/actions'
 import { dayClock, duration, formatNumber, formatValue, ms, span } from '../lib/format'
 import { actionNames, causeNames, classNames, likelihoodNames, named, signalNames } from '../lib/names'
 import { useNow } from '../lib/useNow'
@@ -51,7 +65,9 @@ export default function Incident() {
   return (
     <div className={ui.page}>
       <div className={ui.crumbs}>
-        <Link to={`/hosts/${host}/incidents`}>Инциденты</Link>
+        <Link className={ui.smallButton} to={`/hosts/${host}/incidents`}>
+          Инциденты
+        </Link>
         <span>/</span>
         <span>{s.id}</span>
       </div>
@@ -95,27 +111,24 @@ export default function Incident() {
         </span>
       )}
 
-      <IncidentSteps host={host} incident={incident.data} offset={offset} now={now} />
+      <details>
+        <summary>Ход инцидента</summary>
+        <IncidentSteps host={host} incident={incident.data} offset={offset} now={now} />
+      </details>
 
       <Proposals host={host} incident={incident.data} open={open} offset={offset} now={now} />
 
-      <Panel title="Что мешало" aside={harmful.length > 0 ? 'гипотезы по рангу' : undefined}>
+      <Records host={host} incident={s.id} offset={offset} now={now} />
+
+      <Panel title="Причины">
         {harmful.length === 0 ? (
           <Empty>
             Ни одна причина из базы знаний не объясняет вред; что было необычным и кто занимал ресурс — в
             аудите этого времени.
           </Empty>
         ) : (
-          harmful.map((h, i) => (
-            <Found
-              key={h.id}
-              h={h}
-              first={i === 0}
-              host={host}
-              offset={offset}
-              now={now}
-              historical={!open}
-            />
+          harmful.map((h) => (
+            <Found key={h.id} h={h} host={host} offset={offset} now={now} historical={!open} />
           ))
         )}
       </Panel>
@@ -127,34 +140,31 @@ export default function Incident() {
           ))}
         </Panel>
       )}
-
-      <Records host={host} incident={s.id} offset={offset} now={now} />
     </div>
   )
 }
 
 function Found({
   h,
-  first = false,
   host,
   offset,
   now,
   historical,
 }: {
   h: IncidentHypothesis
-  /** The best harmful hypothesis is shown unfolded. */
-  first?: boolean
   host: string
   offset: number | null
   now: number
   historical: boolean
 }) {
   return (
-    <details open={first} style={{ marginBottom: 10 }}>
+    <details style={{ marginBottom: 10 }}>
       <summary>
         {h.rank !== null ? `${h.rank}. ` : ''}
-        <Link to={`/hosts/${host}/knowledge/${h.cause}`}>{named(causeNames, h.cause)}</Link>{' '}
-        <Key>{h.cause}</Key> {h.culprit && <Entity entity={h.culprit} />} ·{' '}
+        <NamedLink to={`/hosts/${host}/knowledge/${h.cause}`} label="О причине">
+          {named(causeNames, h.cause)}
+        </NamedLink>{' '}
+        {h.culprit && <Entity entity={h.culprit} />} ·{' '}
         <Confidence
           value={historical || h.rank === null ? h.peak_confidence : h.confidence}
           historical={historical || h.rank === null}
@@ -179,9 +189,23 @@ function Found({
         {h.rank === null && <span className="muted"> · больше не подтверждается</span>}
         <span className="muted"> · с {dayClock(ms(h.first_seen), offset, now)}</span>
       </summary>
+      <div className="muted">
+        Последний сохранённый разбор ({dayClock(ms(h.last_seen), offset, now)}).{' '}
+        {historical || h.rank === null
+          ? 'В заголовке — максимум за инцидент.'
+          : 'В заголовке — текущая уверенность.'}
+      </div>
       <Hypothesis h={{ ...h.tree, actions: [] }} host={host} offset={offset} withActions={false} />
     </details>
   )
+}
+
+function effectsOf(p: Proposal): string {
+  return p.side_effects.length === 0
+    ? 'побочных эффектов не известно'
+    : p.side_effects
+        .map((e) => `${sideEffectText(e.effect)} (${likelihoodNames[e.likelihood] ?? e.likelihood})`)
+        .join('; ')
 }
 
 function Proposals({
@@ -198,8 +222,18 @@ function Proposals({
   now: number
 }) {
   const decide = useDecision(host, incident.summary.id)
+  const current = useActions(
+    host,
+    {
+      since: new Date(Math.floor(now / 5000) * 5000 - 86400_000).toISOString(),
+      until: new Date(Math.floor(now / 5000) * 5000).toISOString(),
+    },
+    true,
+  )
+  const active = current.data?.find((a) => a.state === 'queued' || a.state === 'applied' || a.asked !== null)
   const [asking, setAsking] = useState<Proposal | null>(null)
   const { proposals, hypotheses } = incident
+  const proposalPage = useClientPage(proposals)
   const causeOf = new Map(hypotheses.map((h) => [h.id, named(causeNames, h.cause)]))
   if (proposals.length === 0) {
     return (
@@ -212,44 +246,56 @@ function Proposals({
     )
   }
   return (
-    <Panel title="Что предлагается" aside="по рангу гипотезы, затем по пользе и риску">
-      <span className="muted" style={{ fontSize: 13 }}>
-        Подтверждённое действие применит исполнитель на хосте. Оно откатится само по таймеру, а сразу — если к
-        концу проверки другим всё ещё мешают.
-      </span>
-      <table className={ui.fixed}>
+    <Panel title="Действия">
+      {active && (
+        <div>
+          Сначала завершите{' '}
+          <Link className={ui.button} to={`/hosts/${host}/actions#action-${active.id}`}>
+            Действие {active.id}
+          </Link>
+        </div>
+      )}
+      <Pagination {...proposalPage.props} name="Страницы предложений" />
+      <table className={ui.proposals}>
         <colgroup>
           <col />
           <col style={{ width: 260 }} />
           <col style={{ width: 200 }} />
         </colgroup>
         <tbody>
-          {proposals.map((p) => (
+          {proposalPage.rows.map((p) => (
             <tr key={p.id} className={ui.tableRow}>
               <td>
-                <div>
-                  <b>{named(actionNames, p.action)}</b> <Key>{p.action}</Key> для <Entity entity={p.target} />
+                <div className={ui.proposalTitle} title={`${named(actionNames, p.action)} для ${p.target}`}>
+                  <b>{named(actionNames, p.action)}</b> для <Entity entity={p.target} />
                 </div>
                 <div className="muted" style={{ fontSize: 13 }}>
-                  {parameterText(p)} · против «{causeOf.get(p.hypothesis_id)}» · помогает{' '}
-                  {likelihoodNames[p.effectiveness] ?? p.effectiveness}
-                  <Source source={p.source} />
+                  <div
+                    className={ui.proposalParameter}
+                    title={`${parameterText(p)} · против «${causeOf.get(p.hypothesis_id)}» · помогает ${likelihoodNames[p.effectiveness] ?? p.effectiveness}`}
+                  >
+                    {parameterText(p)} · против «{causeOf.get(p.hypothesis_id)}» · помогает{' '}
+                    {likelihoodNames[p.effectiveness] ?? p.effectiveness}
+                  </div>
+                  <details>
+                    <summary>Подробности и источник</summary>
+                    <Key>{p.action}</Key>
+                    <Source source={p.source} />
+                  </details>
                 </div>
               </td>
               <td className="muted" style={{ fontSize: 13 }}>
-                {p.side_effects.length === 0
-                  ? 'побочных эффектов не известно'
-                  : p.side_effects
-                      .map((e) => `${e.effect} (${likelihoodNames[e.likelihood] ?? e.likelihood})`)
-                      .join('; ')}
+                <div className={ui.proposalEffect} title={effectsOf(p)}>
+                  {effectsOf(p)}
+                </div>
                 <div>откат через {span(p.rollback_after_s)}</div>
               </td>
               <td>
                 {p.state === 'proposed' && open ? (
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div className={ui.controls}>
                     <button
                       className={`${ui.button} ${ui.primary}`}
-                      disabled={decide.isPending}
+                      disabled={decide.isPending || !!active || current.isPending || current.isError}
                       onClick={() => setAsking(p)}
                     >
                       Подтвердить
@@ -263,13 +309,18 @@ function Proposals({
                     </button>
                   </div>
                 ) : p.action_state ? (
-                  <span>
-                    <Chip tone={actionStates[p.action_state].tone}>{actionStates[p.action_state].label}</Chip>{' '}
-                    {p.outcome && <Chip tone={outcomes[p.outcome].tone}>{outcomes[p.outcome].label}</Chip>}
-                    <div className="muted" style={{ fontSize: 12.5 }}>
-                      {p.decided_by} · <Link to={`/hosts/${host}/actions`}>в действиях</Link>
+                  <div className={ui.proposalState}>
+                    <div className={ui.statusBadges}>
+                      <Chip tone={actionStates[p.action_state].tone}>
+                        {actionStates[p.action_state].label}
+                      </Chip>
+                      {p.outcome && <Chip tone={outcomes[p.outcome].tone}>{outcomes[p.outcome].label}</Chip>}
                     </div>
-                  </span>
+                    {p.decided_by && <span className={ui.decision}>Решение принял: {p.decided_by}</span>}
+                    <Link className={ui.smallButton} to={`/hosts/${host}/actions#action-${p.action_id}`}>
+                      Действие {p.action_id}
+                    </Link>
+                  </div>
                 ) : (
                   <span>
                     <Chip tone={STATES[p.state].tone}>{STATES[p.state].label}</Chip>
@@ -286,6 +337,7 @@ function Proposals({
           ))}
         </tbody>
       </table>
+      {current.isError && <Failure error={current.error} />}
       {decide.isError && <Failure error={decide.error} />}
       <Confirm
         proposal={asking}
@@ -324,7 +376,7 @@ function Confirm({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h2 style={{ margin: 0, fontSize: 16 }}>Применить действие?</h2>
           <div>
-            <b>{named(actionNames, p.action)}</b> <Key>{p.action}</Key> для <Entity entity={p.target} />
+            <b>{named(actionNames, p.action)}</b> для <Entity entity={p.target} />
           </div>
           <div className="muted" style={{ fontSize: 13 }}>
             {parameterText(p)}
@@ -337,7 +389,9 @@ function Confirm({
             {p.side_effects.length === 0
               ? 'Побочных эффектов не известно.'
               : `Возможно: ${p.side_effects
-                  .map((e) => `${e.effect} (${likelihoodNames[e.likelihood] ?? e.likelihood})`)
+                  .map(
+                    (e) => `${sideEffectText(e.effect)} (${likelihoodNames[e.likelihood] ?? e.likelihood})`,
+                  )
                   .join('; ')}.`}
           </div>
           <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
@@ -374,47 +428,87 @@ function Records({
   offset: number | null
   now: number
 }) {
-  const records = useAnomalies(host, { incident, limit: 500 })
-  const rows = records.data ?? []
+  const pagination = usePagination()
+  const records = useIncidentRecords(host, incident, pagination.offset, pagination.size)
+  const rows = records.data?.rows ?? []
   return (
-    <Panel title="Записи детекции" aside={`${rows.length}`}>
-      {rows.length === 0 ? (
-        <Empty>Записей нет.</Empty>
+    <Panel title="Свидетельства инцидента">
+      {records.isPending ? (
+        <Loading />
+      ) : records.isError ? (
+        <Failure error={records.error} />
       ) : (
-        <table className={ui.fixed}>
-          <colgroup>
-            <col style={{ width: 150 }} />
-            <col style={{ width: 170 }} />
-            <col />
-            <col style={{ width: 120 }} />
-          </colgroup>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.id} className={ui.tableRow}>
-                <td className="mono">
-                  <Link to={`/hosts/${host}/anomalies/${r.id}`}>
-                    {dayClock(ms(r.started_at), offset, now)}
-                  </Link>
-                </td>
-                <td>
-                  <RecordChip r={r} />
-                </td>
-                <td>
-                  {named(signalNames, r.signal)} {r.direction === 'up' ? '↑' : '↓'} <Key>{r.signal}</Key>
-                  {r.entity !== 'host' && (
-                    <>
-                      {' · '}
-                      <Entity entity={r.entity} />
-                    </>
-                  )}
-                </td>
-                <td className="muted">
-                  {r.ended_at ? duration((ms(r.ended_at) - ms(r.started_at)) / 1000) : 'открыта'}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <>
+          <details open>
+            <summary>Связанные аномалии ({records.data.anomalies})</summary>
+            {records.data.anomalies === 0 && (
+              <p>Статистических аномалий нет. Проверьте записи влияния на программы ниже.</p>
+            )}
+            <div>Записи влияния на программы ({records.data.impact})</div>
+            <Pagination
+              {...pagination}
+              total={records.data.total}
+              size={records.data.limit ?? pagination.size}
+              page={(records.data.offset ?? 0) / (records.data.limit ?? pagination.size) + 1}
+              busy={records.isPlaceholderData}
+            />
+            {rows.length === 0 ? (
+              <Empty>Свидетельства не найдены. Это неполные данные инцидента.</Empty>
+            ) : (
+              <div className={ui.scroll}>
+                <table className={`${ui.fixed} ${ui.listTable}`} style={{ minWidth: 1000 }}>
+                  <colgroup>
+                    <col style={{ width: 170 }} />
+                    <col style={{ width: 150 }} />
+                    <col style={{ width: 170 }} />
+                    <col />
+                    <col style={{ width: 120 }} />
+                  </colgroup>
+                  <tbody>
+                    {rows.map((r) => (
+                      <tr key={r.id} className={ui.tableRow}>
+                        <td>
+                          <CellText>
+                            <RecordButton host={host} id={r.id} kind={r.kind} />
+                          </CellText>
+                        </td>
+                        <td className="mono">
+                          <CellText>
+                            <Link to={`/hosts/${host}/anomalies/${r.id}`}>
+                              {dayClock(ms(r.started_at), offset, now)}
+                            </Link>
+                          </CellText>
+                        </td>
+                        <td>
+                          <CellText>
+                            <RecordChip r={r} />
+                            {records.data.causal.includes(r.id) && <Chip>опора причины</Chip>}
+                          </CellText>
+                        </td>
+                        <td>
+                          <CellText>
+                            {named(signalNames, r.signal)} {r.direction === 'up' ? '↑' : '↓'}
+                            {r.entity !== 'host' && (
+                              <>
+                                {' · '}
+                                <Entity entity={r.entity} />
+                              </>
+                            )}
+                          </CellText>
+                        </td>
+                        <td className="muted">
+                          <CellText>
+                            {r.ended_at ? duration((ms(r.ended_at) - ms(r.started_at)) / 1000) : 'открыта'}
+                          </CellText>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </details>
+        </>
       )}
     </Panel>
   )

@@ -115,7 +115,7 @@ export interface Proposal {
 }
 
 export type ActionState = 'queued' | 'applied' | 'kept' | 'refused' | 'reverted'
-export type Outcome = 'worked' | 'failed' | 'nothing_to_judge'
+export type Outcome = 'worked' | 'failed' | 'nothing_to_judge' | 'insufficient_data'
 
 export interface FileChange {
   group: string
@@ -155,6 +155,8 @@ export interface Action {
   verified_at: string | null
   ended_at: string | null
   revert_at: string | null
+  early_outcome?: Outcome | null
+  early_at?: string | null
   log: ActionLog[]
 }
 
@@ -266,6 +268,7 @@ export interface RecordRow {
   expected: boolean | null
   /** The incident it is evidence of. */
   incident_id?: number | null
+  related_incidents?: number[]
 }
 
 export interface EventRow {

@@ -1,6 +1,6 @@
 .panel {
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius);
   padding: 14px 16px;
   display: flex;
@@ -111,6 +111,123 @@
   text-decoration: none;
   color: var(--text);
   white-space: nowrap;
+}
+
+.smallButton {
+  composes: button;
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.smallButton:hover,
+.button:hover {
+  background: var(--hover);
+}
+
+.linkedName {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  max-width: 100%;
+}
+
+.cellText {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  height: 40px;
+  line-height: 20px;
+  overflow: hidden;
+}
+
+.cellText > div,
+.cellText > a:not(.smallButton) {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.listTable td {
+  height: 60px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  vertical-align: middle;
+}
+
+.listTable {
+  table-layout: fixed;
+}
+
+.cellText .linkedName {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  height: 40px;
+}
+
+.cellText .linkedName > a:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cellText .linkedName > a:last-child {
+  flex: none;
+}
+
+.proposalTitle,
+.proposalParameter {
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proposalEffect {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 19px;
+  height: 38px;
+  overflow: hidden;
+}
+
+.actionMeta,
+.statusBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.actionMeta {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.decision {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.proposalState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.verificationItems {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0;
 }
 
 .primary {
@@ -242,4 +359,80 @@
 
 .dialog::backdrop {
   background: rgba(28, 27, 25, 0.35);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.controls > * {
+  max-width: 100%;
+}
+.proposals,
+.actionTable {
+  width: 100%;
+  border-collapse: collapse;
+}
+.proposals colgroup,
+.actionTable colgroup {
+  display: none;
+}
+.proposals tbody,
+.actionTable tbody {
+  display: grid;
+  gap: 12px;
+}
+.proposals tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(170px, 230px);
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 0;
+}
+.proposals td {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.proposals td:last-child {
+  grid-column: 1 / -1;
+  min-height: 30px;
+  display: flex;
+  align-items: center;
+}
+.actionTable thead {
+  display: none;
+}
+.actionTable tr {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) 220px;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 0;
+}
+.actionTable td {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0;
+}
+.actionControls {
+  grid-column: 3;
+}
+@media (max-width: 800px) {
+  .proposals tr,
+  .actionTable tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .proposals td:last-child,
+  .actionTable .actionControls {
+    grid-column: auto;
+  }
+}
+.dialog {
+  width: min(520px, calc(100vw - 32px));
+  box-sizing: border-box;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
 }

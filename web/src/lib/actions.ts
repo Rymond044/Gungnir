@@ -12,6 +12,11 @@ export const actionStates: Record<ActionState, { label: string; tone: Tone }> = 
 }
 
 export const outcomes: Record<Outcome, { label: string; tone: Tone; title: string }> = {
+  insufficient_data: {
+    label: 'недостаточно данных',
+    tone: 'ochre',
+    title: 'Не хватает сопоставимых наблюдений до или после действия. Запрошен откат.',
+  },
   worked: { label: 'помогло', tone: 'green', title: 'до действия другим мешали, к концу проверки — нет' },
   failed: {
     label: 'не помогло',
@@ -31,6 +36,7 @@ export const logEvents: Record<string, string> = {
   'applied late': 'применено, когда сервер уже перестал ждать',
   refused: 'исполнитель не применил',
   verified: 'проверено',
+  'early assessment': 'предварительная оценка',
   'revert asked': 'запрошен откат',
   'keep asked': 'запрошено оставить',
   kept: 'оставлено до конца группы или перезагрузки',
@@ -44,6 +50,7 @@ const REASONS: Record<string, string> = {
   'the host rebooted': 'хост перезагружен',
   'its groups ended': 'группа завершилась',
   'verification failed': 'проверка не прошла',
+  'verification has insufficient data': 'не хватает данных для проверки',
   'the host did not answer': 'хост не ответил за пять минут',
   'nothing held under this id': 'у исполнителя этого действия уже нет',
 }
@@ -75,4 +82,22 @@ export function limitText(action: string, value: number | null, share: number | 
   }
   if (share !== null) return `×${formatNumber(share)} от того, что у группы сейчас`
   return ''
+}
+
+const SIDE_EFFECTS: Record<string, string> = {
+  'the culprit finishes its reads later': 'Чтение у ограниченной программы займёт больше времени',
+  'the culprit finishes its writes later': 'Запись у ограниченной программы займёт больше времени',
+  'the culprit holds more dirty memory, which counts against its memory; watch cgroup.mem_bytes':
+    'Может вырасти объём памяти с ещё не записанными данными',
+  'the culprit runs slower and its own pages are reclaimed or swapped':
+    'Программа замедлится; часть её памяти может быть освобождена или отправлена в swap',
+  'the culprit runs slower even when CPUs are idle': 'Программа замедлится даже при свободном CPU',
+  'the culprit runs slower while others want the CPU': 'Программа получит меньше CPU, когда он нужен другим',
+  'the culprit swaps harder and slows down': 'Программа замедлится и будет активнее использовать swap',
+  'the culprit waits longer for each commit':
+    'Ограниченная программа будет дольше ждать завершения каждой записи',
+  'the maintenance job takes longer': 'Служебная задача займёт больше времени',
+}
+export function sideEffectText(effect: string): string {
+  return SIDE_EFFECTS[effect] ?? effect
 }

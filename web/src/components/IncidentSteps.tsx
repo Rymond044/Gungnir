@@ -9,6 +9,7 @@ import ActionVerification from './ActionVerification'
 import Entity from './Entity'
 import Steps, { type Step } from './Steps'
 import { Empty, Failure, Loading, Panel } from './ui'
+import ui from './ui.module.css'
 
 export default function IncidentSteps({
   host,
@@ -112,6 +113,7 @@ export default function IncidentSteps({
             <ActionSteps action={a} offset={offset} now={now} />
             <ActionVerification action={a} host={host} offset={offset} now={now} />
             <Link
+              className={ui.smallButton}
               to={`/hosts/${host}/actions?${new URLSearchParams({ since: new Date(ms(a.confirmed_at) - 60_000).toISOString(), until: new Date(Math.max(ms(a.confirmed_at), ms(a.ended_at ?? a.verified_at ?? a.applied_at ?? a.confirmed_at)) + 60_000).toISOString() })}#action-${a.id}`}
             >
               Журнал действия {a.id}

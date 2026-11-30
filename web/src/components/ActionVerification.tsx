@@ -5,6 +5,8 @@ import { dayClock, ms } from '../lib/format'
 import { named, signalNames } from '../lib/names'
 import { metricLink } from '../lib/records'
 import Entity from './Entity'
+import { NamedLink } from './ui'
+import ui from './ui.module.css'
 
 // The verifier compares 30 s before application with the last 30 s of its window (ADR 0063).
 const TAIL_MS = 30_000
@@ -25,12 +27,18 @@ export default function ActionVerification({
   now: number
 }) {
   const verified = [...action.log].reverse().find((e) => e.event === 'verified')
-  if (!verified && !action.outcome) return null
+  if (!verified && !action.outcome && !action.early_outcome) return null
   const before = evidence(verified?.detail.before)
   const after = evidence(verified?.detail.after)
   return (
     <section aria-label="Проверка эффекта" style={{ margin: '10px 0' }}>
       <b>Проверка эффекта</b>
+      {action.early_outcome && !action.outcome && (
+        <p>
+          Предварительная оценка: {outcomes[action.early_outcome].label}. Окончательная проверка ещё идёт;
+          откат доступен в любой момент.
+        </p>
+      )}
       {action.outcome && <div>{outcomes[action.outcome].title}</div>}
       <div className="muted">
         Сравнивается влияние на другие программы, без ожидания самой ограниченной цели.
@@ -49,25 +57,36 @@ export default function ActionVerification({
                 <div className="muted">
                   {dayClock(since, offset, now)} — {dayClock(until, offset, now)} · 30 с
                 </div>
-                {items.length === 0 ? (
+                {action.outcome === 'insufficient_data' ? (
+                  <div>Наблюдений недостаточно для сравнения.</div>
+                ) : items.length === 0 ? (
                   <div>Признаков деградации других программ не обнаружено.</div>
                 ) : (
-                  items.map((item) => {
-                    const at = item.indexOf('@')
-                    if (at < 0) return <div key={item}>{item}</div>
-                    const signal = item.slice(0, at)
-                    const entity = item.slice(at + 1)
-                    return (
-                      <div key={item}>
-                        <Link to={metricLink(host, [{ signal, entity }], interval)}>
-                          {named(signalNames, signal)}
-                        </Link>{' '}
-                        · <Entity entity={entity} />
-                      </div>
-                    )
-                  })
+                  <div className={ui.verificationItems}>
+                    {items.map((item) => {
+                      const at = item.indexOf('@')
+                      if (at < 0) return <div key={item}>{item}</div>
+                      const signal = item.slice(0, at)
+                      const entity = item.slice(at + 1)
+                      return (
+                        <div key={item}>
+                          <NamedLink
+                            to={metricLink(host, [{ signal, entity }], interval)}
+                            label="Открыть график"
+                          >
+                            {named(signalNames, signal)}
+                          </NamedLink>
+                          <div>
+                            <Entity entity={entity} />
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
                 )}
-                <Link to={`/hosts/${host}/audit?${new URLSearchParams(interval)}`}>Аудит интервала</Link>
+                <Link className={ui.smallButton} to={`/hosts/${host}/audit?${new URLSearchParams(interval)}`}>
+                  Аудит интервала
+                </Link>
               </div>
             )
           })}

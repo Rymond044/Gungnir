@@ -6,7 +6,7 @@ import Confidence from '../components/Confidence'
 import SignalChart, { type SeriesSpec } from '../components/SignalChart'
 import { isStale } from '../lib/freshness'
 import { usedFrom } from '../lib/norm'
-import { Chip, Empty, Failure, Key, Loading, Panel } from '../components/ui'
+import { Chip, Empty, Failure, Key, Loading, NamedLink, Panel } from '../components/ui'
 import ui from '../components/ui.module.css'
 import {
   bytesOf,
@@ -393,14 +393,11 @@ function Resources({ host, o, shown }: { host: string; o: OverviewData; shown: S
         <Panel
           key={`${r.title}${r.sub}`}
           title={
-            <Link
-              to={metricLink(host, r.series, link)}
-              className={styles.titleLink}
-              title={r.hint ? `${r.hint}\n\nНажмите, чтобы открыть крупно.` : 'Открыть крупно'}
-            >
-              {r.title} <span className={styles.sub}>{r.sub}</span>{' '}
-              <span className={styles.expandIcon}>⤢</span>
-            </Link>
+            <NamedLink to={metricLink(host, r.series, link)} nameClassName={styles.titleLink} label="График">
+              <span title={r.hint}>
+                {r.title} <span className={styles.sub}>{r.sub}</span>
+              </span>
+            </NamedLink>
           }
           aside={
             <span className={`${styles.readings} ${r.now.length > 1 ? styles.several : ''}`}>

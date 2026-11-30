@@ -6,7 +6,8 @@ import Incident from './Incident'
 const fixture = vi.hoisted(() => ({ closed: true }))
 vi.mock('../api/hooks', () => ({
   useOverview: () => ({ data: { host: { utc_offset_s: 0 } } }),
-  useAnomalies: () => ({ data: [] }),
+  useActions: () => ({ data: [] }),
+  useIncidentRecords: () => ({ data: { rows: [], total: 0, anomalies: 0, impact: 0, causal: [] } }),
   useDecision: () => ({}),
   useIncidentActions: () => ({ data: [] }),
   useIncident: () => ({
@@ -29,6 +30,7 @@ vi.mock('../api/hooks', () => ({
           harm: true,
           confidence: 0.3,
           peak_confidence: 0.84,
+          last_seen: '2026-11-20T00:58:40Z',
           first_seen: '2026-11-20T00:58:31Z',
           tree: {},
         },

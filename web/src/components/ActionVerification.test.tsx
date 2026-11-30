@@ -58,6 +58,10 @@ it('keeps evidence in expanded details and links the exact before/after windows'
   const links = screen.getAllByRole('link')
   const metric = links.find((link) => link.getAttribute('href')?.includes('/metric?'))!
   const url = new URL(metric.getAttribute('href')!, 'http://localhost')
+  expect(screen.getByRole('link', { name: 'Открыть график' })).toHaveAttribute(
+    'href',
+    metric.getAttribute('href'),
+  )
   expect(url.searchParams.get('s')).toBe(`cgroup.cpu_pressure_some_ratio@${victim}`)
   expect(url.searchParams.get('since')).toBe('2026-11-23T09:59:30.000Z')
   expect(url.searchParams.get('until')).toBe('2026-11-23T10:00:00.000Z')

@@ -1,7 +1,52 @@
 import { Fragment, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { ApiError } from '../api/client'
 import { gradeNames } from '../lib/names'
 import styles from './ui.module.css'
+
+export function CellText({ children }: { children: ReactNode }) {
+  return (
+    <div
+      className={styles.cellText}
+      ref={(node) => {
+        if (node) node.title = node.textContent ?? ''
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
+export function NamedLink({
+  to,
+  children,
+  label,
+  nameClassName,
+}: {
+  to: string
+  children: ReactNode
+  label: string
+  nameClassName?: string
+}) {
+  return (
+    <span className={styles.linkedName}>
+      <Link to={to} className={nameClassName}>
+        {children}
+      </Link>
+      <Link to={to} className={styles.smallButton}>
+        {label}
+      </Link>
+    </span>
+  )
+}
+
+export function RecordButton({ host, id, kind = 'anomaly' }: { host: string; id: number; kind?: string }) {
+  return (
+    <Link className={styles.smallButton} to={`/hosts/${host}/anomalies/${id}`}>
+      {kind === 'impact' ? 'Запись вреда' : 'Аномалия'} №{id}
+    </Link>
+  )
+}
 
 export function Panel({
   title,
@@ -46,7 +91,7 @@ export function Key({ children }: { children: ReactNode }) {
   if (typeof children !== 'string') return <span className={styles.key}>{children}</span>
   const parts = children.split(/(?<=[._|/])/)
   return (
-    <span className={styles.key}>
+    <span className={styles.key} title={children}>
       {parts.map((p, i) => (
         <Fragment key={i}>
           {i > 0 && <wbr />}

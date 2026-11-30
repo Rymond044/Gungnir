@@ -3,6 +3,7 @@ import type { EvidenceItem } from '../api/types'
 import Entity from './Entity'
 import { dayClock, formatValue } from '../lib/format'
 import { eventNames, kindNames, named, processNames, processStates, signalNames } from '../lib/names'
+import ui from './ui.module.css'
 
 /** One piece of evidence in words, with a link to its record. */
 export default function Evidence({
@@ -21,7 +22,7 @@ export default function Evidence({
       return (
         <span>
           {withName && `${named(signalNames, item.signal)} ${item.direction === 'up' ? '↑' : '↓'} `}
-          <Link to={`/hosts/${host}/anomalies/${item.id}`}>
+          <Link className={ui.smallButton} to={`/hosts/${host}/anomalies/${item.id}`}>
             {kindNames[item.kind] ?? item.kind} #{item.id}
           </Link>
           {' · '}
@@ -34,7 +35,9 @@ export default function Evidence({
         <span>
           {withName && `${named(signalNames, item.signal)}: `}
           {formatValue(item.signal, item.value)} на <Entity entity={item.entity} />, в{' '}
-          <Link to={`/hosts/${host}/anomalies/${item.record}`}>записи #{item.record}</Link>
+          <Link className={ui.smallButton} to={`/hosts/${host}/anomalies/${item.record}`}>
+            Запись №{item.record}
+          </Link>
         </span>
       )
     case 'event':

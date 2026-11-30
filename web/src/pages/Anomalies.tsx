@@ -1,8 +1,10 @@
+import Pagination from '../components/Pagination'
+import { pageInterval, usePagination } from '../lib/pagination'
 import { Link, useParams, useSearchParams } from 'react-router'
 import Entity from '../components/Entity'
 import RecordChip from '../components/RecordChip'
-import { useAnomalies, useOverview } from '../api/hooks'
-import { Empty, Failure, Key, Loading, Panel, Segmented } from '../components/ui'
+import { useRecordPage, useOverview } from '../api/hooks'
+import { CellText, RecordButton, Empty, Failure, Key, Loading, Panel, Segmented } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { dayClock, duration, ms } from '../lib/format'
 import { scoreText } from '../lib/records'
@@ -22,6 +24,7 @@ export default function Anomalies() {
   const show = (params.get('show') as Show) ?? 'open'
   const kind = (params.get('kind') as Kind) ?? 'any'
   const detector = params.get('detector') ?? 'any'
+  const pagination = usePagination()
   const now = useNow()
   const shown = useShownInterval('24h', now)
   const overview = useOverview(host)
@@ -29,25 +32,27 @@ export default function Anomalies() {
 
   const set = (key: string, value: string, fallback: string) => {
     const next = new URLSearchParams(params)
+    next.delete('page')
+    next.delete('list_until')
     if (value === fallback) next.delete(key)
     else next.set(key, value)
     setParams(next, { replace: true })
   }
 
-  const records = useAnomalies(host, {
-    ...(show === 'open' ? { open: true } : shown.interval),
+  const records = useRecordPage(host, {
+    ...(show === 'open'
+      ? { open: true, until: pagination.anchor }
+      : pageInterval(shown.interval, pagination.anchor)),
     kind: kind === 'any' ? undefined : kind,
     detector: detector === 'any' ? undefined : detector,
-    limit: 1000,
+    limit: pagination.size,
+    offset: pagination.offset,
   })
 
   return (
     <div className={ui.page}>
       <div className={ui.head}>
         <h1>Журнал аномалий</h1>
-        <span className="muted">
-          записи детекции: необычное поведение (аномалия) и ожидание ресурсов программами (вред)
-        </span>
       </div>
       <div className={ui.head}>
         <Segmented<Show>
@@ -84,26 +89,28 @@ export default function Anomalies() {
         </label>
       </div>
 
-      <Panel
-        aside={
-          records.data
-            ? records.data.length >= 1000
-              ? 'показаны последние 1000 записей'
-              : `${records.data.length} записей`
-            : undefined
-        }
-      >
+      <Panel>
+        {records.data && (
+          <Pagination
+            {...pagination}
+            total={records.data.total}
+            size={records.data.limit}
+            page={records.data.offset / records.data.limit + 1}
+            busy={records.isPlaceholderData}
+          />
+        )}
         {records.isPending ? (
           <Loading />
         ) : records.isError ? (
           <Failure error={records.error} />
-        ) : records.data.length === 0 ? (
+        ) : records.data.rows.length === 0 ? (
           <Empty>{show === 'open' ? 'Открытых записей нет.' : 'За период записей нет.'}</Empty>
         ) : (
           <div className={ui.scroll}>
-            <table className={ui.fixed} style={{ minWidth: 1040 }}>
+            <table className={`${ui.fixed} ${ui.listTable}`} style={{ minWidth: 1300 }}>
               <colgroup>
-                <col style={{ width: 170 }} />
+                <col style={{ width: 160 }} />
+                <col style={{ width: 100 }} />
                 <col />
                 <col style={{ width: 170 }} />
                 <col style={{ width: 140 }} />
@@ -114,6 +121,7 @@ export default function Anomalies() {
               </colgroup>
               <thead>
                 <tr>
+                  <th>запись</th>
                   <th>вид</th>
                   <th>метрика</th>
                   <th>сущность</th>
@@ -125,32 +133,53 @@ export default function Anomalies() {
                 </tr>
               </thead>
               <tbody>
-                {records.data.map((r) => {
+                {records.data.rows.map((r) => {
                   const end = r.ended_at ? ms(r.ended_at) : now
                   return (
                     <tr key={r.id} className={ui.tableRow}>
                       <td>
-                        <RecordChip r={r} />
+                        <CellText>
+                          <RecordButton host={host} id={r.id} kind={r.kind} />
+                        </CellText>
                       </td>
                       <td>
-                        <Link to={`/hosts/${host}/anomalies/${r.id}`}>
-                          {named(signalNames, r.signal)} {r.direction === 'up' ? '↑' : '↓'}
-                        </Link>
-                        <div>
-                          <Key>{r.signal}</Key>
-                        </div>
+                        <CellText>
+                          <RecordChip r={r} />
+                        </CellText>
+                      </td>
+                      <td>
+                        <CellText>
+                          <Link to={`/hosts/${host}/anomalies/${r.id}`}>
+                            {named(signalNames, r.signal)} {r.direction === 'up' ? '↑' : '↓'}
+                          </Link>
+                          <div>
+                            <Key>{r.signal}</Key>
+                          </div>
+                        </CellText>
                       </td>
                       <td style={{ overflowWrap: 'break-word' }}>
-                        <Entity entity={r.entity} />
+                        <CellText>
+                          <Entity entity={r.entity} />
+                        </CellText>
                       </td>
-                      <td>{detectorName(r.detector)}</td>
-                      <td className="mono">{scoreText(r)}</td>
-                      <td className="mono">{dayClock(ms(r.started_at), offset, now)}</td>
                       <td>
-                        {duration((end - ms(r.started_at)) / 1000)}
-                        {!r.ended_at && <span className="muted"> · открыта</span>}
+                        <CellText>{detectorName(r.detector)}</CellText>
                       </td>
-                      <td className="muted">{named(classNames, r.workload_class ?? 'unknown')}</td>
+                      <td className="mono">
+                        <CellText>{scoreText(r)}</CellText>
+                      </td>
+                      <td className="mono">
+                        <CellText>{dayClock(ms(r.started_at), offset, now)}</CellText>
+                      </td>
+                      <td>
+                        <CellText>
+                          {duration((end - ms(r.started_at)) / 1000)}
+                          {!r.ended_at && <span className="muted"> · открыта</span>}
+                        </CellText>
+                      </td>
+                      <td className="muted">
+                        <CellText>{named(classNames, r.workload_class ?? 'unknown')}</CellText>
+                      </td>
                     </tr>
                   )
                 })}

@@ -82,7 +82,7 @@
 
 .foot {
   margin-top: auto;
-  border-top: 1px solid var(--side-active);
+  border-top: 0;
   padding: 14px 10px 0;
   display: flex;
   flex-direction: column;
@@ -154,10 +154,14 @@
   }
 }
 
-.linkButton {
-  padding: 0;
-  border: 0;
+.accountAction {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  min-height: 28px;
+  border: 1px solid var(--side-active);
+  border-radius: 6px;
   background: none;
   color: inherit;
-  text-decoration: underline;
+  text-decoration: none;
 }

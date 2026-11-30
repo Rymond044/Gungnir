@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import ForceGraph2D, { type ForceGraphMethods, type LinkObject, type NodeObject } from 'react-force-graph-2d'
 import { Link } from 'react-router'
 import type { Knowledge, Strength } from '../api/types'
-import { Chip, Key, Panel, Segmented } from '../components/ui'
+import { NamedLink, Chip, Key, Panel, Segmented } from '../components/ui'
 import ui from '../components/ui.module.css'
 import { DOMAINS, nameKeys } from '../lib/knowledge'
 import { causeNames, domainNames, named, strengthNames, symptomKindNames, symptomName } from '../lib/names'
@@ -339,7 +339,9 @@ function Selected({ k, id, host, links }: { k: Knowledge; id: string | null; hos
         const cause = endId(l.source).slice(6)
         return (
           <span key={cause}>
-            <Link to={`/hosts/${host}/knowledge/${cause}`}>{named(causeNames, cause)}</Link>{' '}
+            <NamedLink to={`/hosts/${host}/knowledge/${cause}`} label="О причине">
+              {named(causeNames, cause)}
+            </NamedLink>{' '}
             <span className="muted">
               · {strengthNames[l.strength]}
               {l.leading ? ', ведущий' : ''}
