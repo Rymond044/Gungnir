@@ -10,7 +10,8 @@ export function against(signal: string, b: Basis): string {
     case 'baseline': {
       const label =
         b.class === '*' ? 'общая норма по всем типам нагрузки' : `норма типа «${named(classNames, b.class)}»`
-      let text = `${label}: медиана ${v(b.median)}, MAD ${v(b.mad)}`
+      let text = `${b.preliminary ? 'предварительная ' : ''}${label}: медиана ${v(b.median)}, MAD ${v(b.mad)}`
+      if (b.preliminary) text += `, собственной истории ${decimal(b.history_hours ?? 0, 1)} ч`
       if (b.factor !== undefined && Math.abs(b.factor - 1) > 0.005)
         text += `, поправка на питание ×${decimal(b.factor, 2)} (${powerName(b.power)})`
       if (b.floor) text += ', разброс поднят до порога фонового сброса'

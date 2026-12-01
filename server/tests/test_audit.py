@@ -97,3 +97,19 @@ def test_host_records_alongside_an_explained_stretch_go_with_it(engine, kb):
     # Impact no hypothesis used stays harm of its own.
     assert not audit._alongside(impact, explained, kb.ontology)
     assert explained[0].also == [util]
+
+
+def test_preliminary_provenance_does_not_change_cause_confidence(engine):
+    from gungnir_server.evidence import Record
+    from gungnir_server.inference import as_hypothesis
+
+    seen = closed(copy(at=100))
+    original = engine.diagnose(ev(*seen)).hypotheses
+    marked = engine.diagnose(
+        ev(*[dataclasses.replace(r, preliminary=True) if isinstance(r, Record) else r for r in seen])
+    ).hypotheses
+    assert original and marked
+    assert [(h.cause, h.binding, h.confidence) for h in marked] == [
+        (h.cause, h.binding, h.confidence) for h in original
+    ]
+    assert all(as_hypothesis(h)["preliminary"] for h in marked)

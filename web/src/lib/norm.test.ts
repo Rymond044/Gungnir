@@ -63,6 +63,11 @@ it('drops the cold-start limit once a baseline judges the series', () => {
   }
   expect(limitLines(cold)).toEqual([])
   expect(limitLines({ ...cold, bands: [] })).toEqual([
-    { value: 9, label: 'холодный старт', color: 'var(--faint)' },
+    { value: 9, label: 'ориентир холодного старта', color: 'var(--ochre)' },
   ])
+})
+
+it('retains the preliminary source when drawing a band', () => {
+  const bands = [{ ...norm.bands[0], preliminary: true, history_hours: 1 }]
+  expect(bandSegments({ ...norm, bands })[0]).toMatchObject({ preliminary: true, low: -1, high: 5 })
 })

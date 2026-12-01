@@ -13,7 +13,7 @@ out, except phases marked normal.
 
 import logging
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -266,6 +266,7 @@ class Book:
         self.version: datetime | None = None
         self.baselines: dict[tuple[int, str], Baseline] = {}
         self.capacity: dict[tuple[str, str], float] = {}
+        self.estimates: dict[tuple[int, str], Baseline] = {}
         # Hours of samples per class, also of classes without a baseline yet.
         self.collected: dict[str, float] = {}
         self._hours: dict[datetime, list[tuple]] = {}
@@ -292,6 +293,11 @@ class Book:
         self.baselines = compute(rows, self.params, self.per_class)
         if self.per_class:
             self.baselines.update(compute(rows, self.params, per_class=False))
+        self.estimates = compute(
+            rows,
+            replace(self.params, baseline_min_hours=self.params.preliminary_min_hours),
+            per_class=False,
+        )
         self.collected = collected(rows, self.params, self.per_class)
         self.capacity = capacities(self.conn, self.host, t)
         self.version = version

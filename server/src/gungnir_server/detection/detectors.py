@@ -191,6 +191,11 @@ class BookBaselines:
         if b is None and self.book.per_class:
             b = self.book.get(meta.id, "*")
             source_class = "*"
+        preliminary = False
+        if b is None:
+            b = self.book.estimates.get((meta.id, "*"))
+            source_class = "*"
+            preliminary = b is not None
         if b is None:
             return None
         factor = b.factor(power)
@@ -201,6 +206,8 @@ class BookBaselines:
             mad,
             {
                 "basis": "baseline",
+                "preliminary": preliminary,
+                "history_hours": b.samples * self.book.params.step_s / 3600,
                 "median": median,
                 "mad": mad,
                 "class": source_class,

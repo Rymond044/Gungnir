@@ -187,6 +187,8 @@ def against(signal: str, basis: dict) -> str:
             f"baseline of {basis.get('class')}: median {format_value(signal, basis['median'])},"
             f" MAD {format_value(signal, basis['mad'])}"
         )
+        if basis.get("preliminary"):
+            text = "preliminary " + text + f", {basis.get('history_hours', 0):.1f} h of own history"
         if abs(basis.get("factor", 1.0) - 1) > 0.005:
             text += f", power factor {basis['factor']:.2f} ({basis.get('power')})"
         return text

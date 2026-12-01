@@ -66,6 +66,8 @@ class Params:
     # Hours of samples a class needs; a laptop is on a few hours a day and
     # splits them between classes, so a full day would rarely be reached.
     baseline_min_hours: float = 6.0
+    # First settled hour supplies an estimate, not an accepted baseline.
+    preliminary_min_hours: float = 1.0
     power_min_hours: float = 6.0
     power_factor_clamp: tuple[float, float] = (0.5, 2.0)
     # Memory spread floor: a share of the median. A group's memory moves by

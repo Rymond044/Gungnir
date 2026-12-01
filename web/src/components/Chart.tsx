@@ -14,6 +14,7 @@ export interface Line {
 
 /** A stretch of the normal band, in one workload class and power profile. */
 export interface BandSegment {
+  preliminary?: boolean
   pooled?: boolean
   from: number
   to: number
@@ -306,7 +307,10 @@ export default function Chart({
                   y={top}
                   width={x1 - x0}
                   height={Math.max(0.5, y(frame, Math.max(frame.yMin, b.low)) - top)}
-                  style={{ fill: 'var(--band)' }}
+                  style={{
+                    fill: b.preliminary ? 'var(--ochre)' : 'var(--band)',
+                    opacity: b.preliminary ? 0.22 : 1,
+                  }}
                 />
               )
             })}
@@ -448,10 +452,16 @@ export default function Chart({
             {l.name}
           </span>
         ))}
-        {bands.length > 0 && (
+        {bands.some((b) => !b.preliminary) && (
           <span>
             <span className={styles.swatch} style={{ background: 'var(--green)', opacity: 0.4, height: 8 }} />
             {bands.some((b) => b.pooled) ? 'норма (включая общую по всем типам нагрузки)' : 'норма'}
+          </span>
+        )}
+        {bands.some((b) => b.preliminary) && (
+          <span>
+            <span className={styles.swatch} style={{ background: 'var(--ochre)', opacity: 0.6, height: 8 }} />
+            предварительная норма
           </span>
         )}
         {steps.length > 0 && (

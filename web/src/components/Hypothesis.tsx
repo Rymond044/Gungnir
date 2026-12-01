@@ -128,6 +128,7 @@ export default function Hypothesis({
             <span style={{ width: `${h.confidence * 100}%` }} />
           </span>
           <span className={styles.confNum}>{confidence(h.confidence)}</span>
+          {h.preliminary && <Chip tone="ochre">есть свидетельства по предварительной норме</Chip>}
         </span>
       </div>
       <div className={styles.binding}>

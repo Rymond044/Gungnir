@@ -77,7 +77,7 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
     rows = conn.execute(
         "SELECT a.id, s.signal, s.entity, a.kind, a.detector, a.direction, a.started_at,"
         " coalesce(a.ended_at, a.observed_until),"
-        " a.level, a.peak_score, a.workload_class, a.context, a.value FROM anomalies a"
+        " a.level, a.peak_score, a.workload_class, a.context, a.value, a.baseline FROM anomalies a"
         " JOIN series s ON s.id = a.series_id"
         " WHERE a.host_id = %(h)s AND a.replay_id IS NOT DISTINCT FROM %(r)s"
         " AND a.started_at <= %(until)s AND (coalesce(a.ended_at, a.observed_until) IS NULL OR"
@@ -86,7 +86,23 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
         {"h": host.id, "r": replay_id, "until": until, "early": early},
     ).fetchall()
     records, values = [], []
-    for rid, signal, entity, kind, detector, direction, start, end, level, score, cls, context, value in rows:
+    for row in rows:
+        (
+            rid,
+            signal,
+            entity,
+            kind,
+            detector,
+            direction,
+            start,
+            end,
+            level,
+            score,
+            cls,
+            context,
+            value,
+            basis,
+        ) = row
         if signal not in known:
             continue
         record = Record(
@@ -102,6 +118,7 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
             score,
             cls,
             value,
+            bool((basis or {}).get("preliminary")),
         )
         records.append(record)
         for name, attached in (context or {}).items():

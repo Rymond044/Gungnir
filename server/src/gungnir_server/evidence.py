@@ -34,6 +34,7 @@ class Record:
     workload_class: str | None = None
     # The value that opened it.
     value: float | None = None
+    preliminary: bool = False
 
 
 @dataclass(frozen=True)

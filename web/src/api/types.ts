@@ -195,6 +195,8 @@ export interface Span {
 }
 
 export interface Band {
+  preliminary?: boolean
+  history_hours?: number
   source_class?: string
   workload_class: string
   power_profile: string
@@ -224,6 +226,8 @@ export interface Norm {
 }
 
 export interface Basis {
+  preliminary?: boolean
+  history_hours?: number
   basis?: string
   median?: number
   mad?: number
@@ -315,6 +319,7 @@ export interface Run {
 export type EvidenceItem =
   | {
       type: 'record'
+      preliminary?: boolean
       id: string
       signal: string
       entity: string
@@ -357,6 +362,7 @@ export interface PolicyAction {
 }
 
 export interface Hypothesis {
+  preliminary?: boolean
   cause: string
   culprit: string | null
   device: string | null

@@ -74,7 +74,16 @@ export default function SignalChart({
   })
   const m = normOf?.mirror
   const turn = (v: number) => (m === undefined ? v : m - v)
-  const own = (hasNorm && withLimits ? limitLines(norm.data) : []).map((l) => ({
+  const coldOnly = hasNorm && !withLimits && (norm.data?.bands.length ?? 0) === 0
+  const own = (
+    hasNorm && (withLimits || coldOnly)
+      ? limitLines(
+          coldOnly && norm.data
+            ? { ...norm.data, limits: norm.data.limits.filter((l) => l.kind === 'cold start') }
+            : norm.data,
+        )
+      : []
+  ).map((l) => ({
     ...l,
     value: turn(l.value),
   }))

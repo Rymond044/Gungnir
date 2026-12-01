@@ -15,6 +15,7 @@ export function bandSegments(norm: Norm | undefined): BandSegment[] {
           {
             from: ms(s.since),
             to: ms(s.until),
+            ...(b.preliminary ? { preliminary: true } : {}),
             low: b.low,
             high: b.high,
             ...(b.source_class === '*' ? { pooled: true } : {}),
@@ -41,7 +42,7 @@ export function limitLines(norm: Norm | undefined): LimitLine[] {
       const value = (l.above ?? l.below) as number
       if (l.kind === 'impact') return { value, label: 'вред', color: 'var(--red)' }
       if (l.kind === 'threshold') return { value, label: 'порог', color: 'var(--ochre)' }
-      return { value, label: 'холодный старт', color: 'var(--faint)' }
+      return { value, label: 'ориентир холодного старта', color: 'var(--ochre)' }
     })
 }
 

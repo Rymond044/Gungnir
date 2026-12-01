@@ -535,6 +535,7 @@ def as_hypothesis(h: Hypothesis) -> dict:
         "device": h.binding.device,
         "filesystem": h.binding.filesystem,
         "confidence": round(h.confidence, 4),
+        "preliminary": any(isinstance(f.item, Record) and f.item.preliminary for f in h.with_status(MATCHED)),
         "support": round(h.support, 4),
         "expected": h.expected,
         "harm": h.harm,

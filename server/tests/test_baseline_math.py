@@ -169,3 +169,46 @@ def test_request_sizes_and_group_operations_are_context_only():
     assert not frame.is_checked_kind("disk.read_request_bytes")
     assert not frame.is_checked_kind("cgroup.write_ops_per_s")
     assert frame.is_checked_kind("cgroup.write_bytes_per_s")
+
+
+def test_preliminary_baseline_uses_only_earlier_own_history_and_yields_to_learned(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from gungnir_server.charts import Norms, Span
+    from gungnir_server.detection.detectors import BookBaselines
+
+    p = Params()
+    now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+    rows = [hist_row(1, "idle", "eco/ac", [0.1] * 720)]
+
+    def load(_conn, _host, since, until):
+        return (
+            [(*r[:3], now - timedelta(hours=1), *r[3:]) for r in rows]
+            if since <= now - timedelta(hours=1) < until
+            else []
+        )
+
+    monkeypatch.setattr(baselines, "load_hists", load)
+    monkeypatch.setattr(baselines, "capacities", lambda *a: {})
+    conn = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchone=lambda: (0,)))
+    book = baselines.Book(conn, SimpleNamespace(id=1), p).at(now)
+    meta = frame.SeriesMeta(1, "cpu.user_ratio", "host")
+    lookup = BookBaselines(book)
+    _, _, basis = lookup.lookup(meta, "build", "eco/ac")
+    assert basis["preliminary"] and basis["history_hours"] == 1
+    assert lookup.lookup(frame.SeriesMeta(2, meta.signal, "other"), "build", "eco/ac") is None
+    norms = Norms(p)
+    monkeypatch.setattr(norms, "book", lambda *a: book)
+    [band] = norms._norm(
+        None, SimpleNamespace(name="laptop"), meta, [Span(now, now, "build", "eco/ac")], [], now
+    ).bands
+    assert band.preliminary and band.history_hours == 1
+    learned = baselines.Baseline(0.3, 0.02, 4320)
+    book.baselines[(1, "*")] = learned
+    assert lookup.lookup(meta, "build", "eco/ac")[2]["preliminary"] is False
+    book.baselines[(1, "build")] = baselines.Baseline(0.6, 0.02, 4320)
+    assert lookup.lookup(meta, "build", "eco/ac")[0] == 0.6
+    # Moving backwards cannot use the hour that has not finished yet.
+    book.at(now - timedelta(hours=1))
+    assert lookup.lookup(meta, "build", "eco/ac") is None

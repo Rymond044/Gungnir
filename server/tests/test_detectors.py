@@ -176,7 +176,9 @@ def test_host_counts_zero_at_rest_are_judged_without_a_baseline():
     swapping = np.zeros(n)
     swapping[5:10] = 1700.0
     rows = {"swap.out_pages_per_s": swapping, "mem.major_faults_per_s": swapping}
-    book = SimpleNamespace(params=P, capacity={}, per_class=True, get=lambda series_id, cls: None)
+    book = SimpleNamespace(
+        params=P, capacity={}, estimates={}, per_class=True, get=lambda series_id, cls: None
+    )
     found = records(Robust(BookBaselines(book), ewma=False), context(make_frame(rows)))
     signals = {f"{e.records[0].direction}" for _, e in found if hasattr(e, "records")}
     assert len(found) == 2 and signals == {"up"}
@@ -349,3 +351,15 @@ def test_dirty_pages_count_from_the_background_writeback_threshold():
     # The threshold itself is never judged.
     f = make_frame({"mem.dirty_background_bytes": np.r_[np.full(10, 1e9), np.full(10, 1e7)]})
     assert records(Robust(Fixed({}, cold={"mem.dirty_background_bytes": 1.0})), context(f)) == []
+
+
+def test_preliminary_baseline_detects_a_jump_without_turning_it_into_impact():
+    book = baselines.Book(None, None, P)
+    book.version = datetime(2026, 12, 1, tzinfo=UTC)
+    book.estimates[(1, "*")] = baselines.Baseline(0.2, 0.02, 720)
+    x = np.full(40, 0.20)
+    x[20:26] = 0.60
+    ctx = context(make_frame({"cpu.user_ratio": x}))
+    [(_, opened), (_, _closed)] = records(Robust(BookBaselines(book), ewma=False), ctx)
+    assert opened.records[0].baseline["preliminary"] is True
+    assert opened.kind == "anomaly"

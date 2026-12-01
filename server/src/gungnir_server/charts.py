@@ -166,6 +166,8 @@ class Band:
     mad: float
     samples: int
     source_class: str = ""
+    preliminary: bool = False
+    history_hours: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -287,6 +289,8 @@ class Norms:
                         mad,
                         basis["samples"],
                         basis["class"],
+                        basis.get("preliminary", False),
+                        basis.get("history_hours", 0.0),
                     )
                 )
         return Norm(signal, entity, spans, bands, limits_of(host, signal, entity, book, self.params), minima)
