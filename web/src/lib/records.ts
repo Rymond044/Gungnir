@@ -103,5 +103,5 @@ export function auditLink(
   } else if (Date.now() - Date.parse(r.started_at) > 3600_000) {
     q.set('range', Date.now() - Date.parse(r.started_at) > 6 * 3600_000 ? '24h' : '6h')
   }
-  return `/hosts/${host}/audit?${q}`
+  return `/hosts/${host}/anomalies?${q}`
 }

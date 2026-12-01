@@ -188,3 +188,27 @@ def test_collection_freshness_counts_control_group_samples_without_adding_them_t
     found = client.get("/api/v1/hosts/laptop/overview").json()
     assert found["samples_at"] is not None
     assert found["latest"] == []
+
+
+def test_journal_catalog_keeps_open_record_state_and_preliminary_provenance(client, token, pool):
+    from psycopg.types.json import Jsonb
+
+    from gungnir_server import hosts
+    from tests.test_incidents import START, record
+
+    with pool.connection() as conn:
+        host = hosts.by_name(conn, "laptop")
+        record(conn, host, "cpu.user_ratio", "host", 10)
+        (rid,) = conn.execute(
+            "UPDATE anomalies SET observed_until = %s, baseline = %s RETURNING id",
+            (START + timedelta(seconds=20), Jsonb({"basis": "baseline", "preliminary": True})),
+        ).fetchone()
+        conn.commit()
+    response = client.get(
+        "/api/v1/hosts/laptop/audit",
+        params={"since": START.isoformat(), "until": (START + timedelta(minutes=1)).isoformat()},
+    )
+    assert response.status_code == 200
+    [found] = response.json()["records"]
+    assert found["id"] == str(rid) and found["open"]
+    assert found["preliminary"] and "end" not in found

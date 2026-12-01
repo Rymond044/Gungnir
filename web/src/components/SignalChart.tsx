@@ -36,7 +36,7 @@ interface Props {
   /** Overviews draw only the norm; limits are read on the large graph. */
   withLimits?: boolean
   onMark?: (key: string | null) => void
-  onMarkClick?: (key: string) => void
+  onMarkClick?: (keys: string[], position: { x: number; y: number }) => void
 }
 
 export default function SignalChart({

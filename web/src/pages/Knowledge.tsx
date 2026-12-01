@@ -140,7 +140,6 @@ function Causes({ k, host }: { k: KB; host: string }) {
     !text ||
     [name, label ?? '', comment ?? '', causeNames[name] ?? ''].some((s) => s.toLowerCase().includes(text))
   const filtered = k.causes.filter((c) => match(c.name, c.label, c.comment))
-  const page = useClientPage(filtered, q)
   return (
     <div className={ui.page}>
       <input
@@ -154,9 +153,8 @@ function Causes({ k, host }: { k: KB; host: string }) {
       {!k.causes.some((c) => match(c.name, c.label, c.comment)) && (
         <Empty>Причин по запросу не найдено.</Empty>
       )}
-      <Pagination {...page.props} name="Страницы причин" />
       {DOMAINS.map((domain) => {
-        const causes = page.rows.filter((c) => c.domain === domain)
+        const causes = filtered.filter((c) => c.domain === domain)
         if (causes.length === 0) return null
         return (
           <section key={domain} className={ui.page} style={{ gap: 10 }}>

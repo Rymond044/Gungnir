@@ -70,8 +70,11 @@ class Stretch:
 
 def audit(conn: psycopg.Connection, base: Base, ev: Evidence, d: Diagnosis) -> dict:
     ids = [int(r.id) for r in ev.records]
-    commands = dict(conn.execute("SELECT id, processes FROM anomalies WHERE id = ANY(%s)", (ids,)).fetchall())
-    slices = {str(k): v or [] for k, v in commands.items()}
+    rows = conn.execute(
+        "SELECT id, processes, ended_at, expected FROM anomalies WHERE id = ANY(%s)", (ids,)
+    ).fetchall()
+    slices = {str(rid): processes or [] for rid, processes, _end, _expected in rows}
+    metadata = {str(rid): (end, expected) for rid, _processes, end, expected in rows}
     onto = base.ontology
 
     explained = _join(d.hypotheses, slices, onto)
@@ -137,7 +140,17 @@ def audit(conn: psycopg.Connection, base: Base, ev: Evidence, d: Diagnosis) -> d
                 "near": {**as_hypothesis(near[0]), "reason": near[0].rejected} if near else None,
             }
         )
-    return {"stretches": out}
+    records = []
+    for r in ev.records:
+        if inside(r, ev):
+            record = item_dict(r)
+            end, expected = metadata[r.id]
+            record["open"] = end is None
+            record["expected"] = expected
+            if end is None:
+                record.pop("end", None)
+            records.append(record)
+    return {"stretches": out, "records": records}
 
 
 def _join(hypotheses: tuple[Hypothesis, ...], slices: dict[str, list], onto) -> list[Stretch]:

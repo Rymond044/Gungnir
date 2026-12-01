@@ -7,7 +7,7 @@ import Home from './app/Home'
 import Layout from './app/Layout'
 import Actions from './pages/Actions'
 import Audit from './pages/Audit'
-import Anomalies from './pages/Anomalies'
+import JournalRedirect from './pages/JournalRedirect'
 import Anomaly from './pages/Anomaly'
 import Cause from './pages/Cause'
 import Collectors from './pages/Collectors'
@@ -41,9 +41,9 @@ const router = createBrowserRouter([
           { path: 'incidents', element: <Incidents /> },
           { path: 'incidents/:id', element: <Incident /> },
           { path: 'actions', element: <Actions /> },
-          { path: 'anomalies', element: <Anomalies /> },
+          { path: 'anomalies', element: <Audit /> },
           { path: 'anomalies/:id', element: <Anomaly /> },
-          { path: 'audit', element: <Audit /> },
+          { path: 'audit', element: <JournalRedirect /> },
           { path: 'analysis', element: <Navigate to="../audit" relative="path" replace /> },
           { path: 'collectors', element: <Collectors /> },
           { path: 'metric', element: <Metric /> },

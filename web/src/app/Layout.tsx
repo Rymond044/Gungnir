@@ -1,7 +1,7 @@
 import { NavLink, Outlet, ScrollRestoration, useNavigate, useParams } from 'react-router'
 import { post } from '../api/client'
 import { useHosts, useMe, useOverview } from '../api/hooks'
-import { ActionIcon, AnalysisIcon, AnomalyIcon, IncidentIcon, KnowledgeIcon, OverviewIcon } from './icons'
+import { ActionIcon, AnomalyIcon, IncidentIcon, KnowledgeIcon, OverviewIcon } from './icons'
 import styles from './Layout.module.css'
 
 export default function Layout() {
@@ -58,10 +58,6 @@ export default function Layout() {
               </span>
             )}
           </NavLink>
-          <NavLink to={`/hosts/${host}/audit`} className={link}>
-            <AnalysisIcon />
-            Аудит
-          </NavLink>
           <NavLink to={`/hosts/${host}/knowledge`} className={link}>
             <KnowledgeIcon />
             База знаний
@@ -84,12 +80,12 @@ export default function Layout() {
           ) : (
             <span className={styles.hostName}>{host}</span>
           )}
-          <NavLink to={`/hosts/${host}/collectors`} className={styles.link}>
+          <NavLink to={`/hosts/${host}/collectors`} className={`${styles.link} ${styles.diagnostics}`}>
             Диагностика системы
           </NavLink>
           {me.data && (
             <span>
-              {me.data.name} ·{' '}
+              {me.data.name}{' '}
               <NavLink to="/password" className={styles.accountAction}>
                 пароль
               </NavLink>{' '}

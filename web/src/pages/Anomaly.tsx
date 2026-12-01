@@ -1,9 +1,10 @@
 import Pagination from '../components/Pagination'
 import { pageInterval, usePagination } from '../lib/pagination'
 import { Link, useParams } from 'react-router'
-import { useAnomalies, useRecordPage, useAnomaly, useOverview } from '../api/hooks'
+import { useAnomalies, useRecordPage, useAnomaly, useOverview, useAudit } from '../api/hooks'
 import type { RecordRow } from '../api/types'
 import Entity from '../components/Entity'
+import AuditDetails from './AuditDetails'
 import RecordChip from '../components/RecordChip'
 import SignalChart from '../components/SignalChart'
 import { CellText, RecordButton, Chip, Empty, Failure, Key, Loading, Panel } from '../components/ui'
@@ -111,7 +112,7 @@ export default function Anomaly() {
           {duration((end - start) / 1000)}
         </span>
         <Link to={auditLink(host, r)} className={`${ui.button} ${ui.primary}`} style={{ marginLeft: 'auto' }}>
-          Что это было — аудит
+          На графиках журнала
         </Link>
       </div>
 
@@ -204,6 +205,15 @@ export default function Anomaly() {
           </Panel>
         )}
       </div>
+
+      <RecordExplanation
+        host={host}
+        id={String(r.id)}
+        interval={interval}
+        offset={offset}
+        now={now}
+        memory={overview.data?.memory_bytes ?? null}
+      />
 
       <Neighbours host={host} signal={r.signal} entity={r.entity} self={r.id} offset={offset} now={now} />
     </div>
@@ -305,6 +315,59 @@ function Neighbours(props: {
             </tbody>
           </table>
         </div>
+      )}
+    </Panel>
+  )
+}
+
+function RecordExplanation({
+  host,
+  id,
+  interval,
+  offset,
+  now,
+  memory,
+}: {
+  host: string
+  id: string
+  interval: { since: string; until: string }
+  offset: number | null
+  now: number
+  memory: number | null
+}) {
+  const until = interval.until
+  const since = new Date(
+    Math.max(Date.parse(interval.since), Date.parse(until) - 7 * 86400_000),
+  ).toISOString()
+  const audit = useAudit(host, { since, until }, false)
+  const stretches = (audit.data?.stretches ?? []).filter((s) =>
+    s.kind === 'explained'
+      ? s.records.includes(id) || s.also.some((r) => r.id === id)
+      : s.records.some((r) => r.id === id),
+  )
+  return (
+    <Panel title="Объяснение и влияние">
+      {audit.isPending ? (
+        <Loading />
+      ) : audit.isError ? (
+        <Failure error={audit.error} />
+      ) : stretches.length === 0 ? (
+        <Empty>Для этой записи объяснение не найдено.</Empty>
+      ) : (
+        stretches.map((s, i) => (
+          <AuditDetails
+            key={i}
+            id={`explanation-${i}`}
+            n={Number(id)}
+            s={s}
+            host={host}
+            offset={offset}
+            now={now}
+            memory={memory}
+            lit={false}
+            onHover={() => {}}
+          />
+        ))
       )}
     </Panel>
   )

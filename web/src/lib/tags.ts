@@ -9,7 +9,7 @@ const TAG_SHARE = 0.03
 /** A number over the plot: one mark, or marks too close to tell apart. */
 export interface Tag {
   key: string
-  /** The marks it stands for, earliest first; a click goes to the first. */
+  /** Every mark represented by this tag, earliest first. */
   keys: string[]
   at: number
   label: string
@@ -20,40 +20,47 @@ export interface Tag {
   end: boolean
 }
 
-const TONE_ORDER: Mark['tone'][] = ['red', 'gray', 'green']
-
 /**
- * Tags of the marks: marks closer than a tag's width join one tag that names
- * the first and last number and how many there are, so a week of stretches
+ * Tags of the marks: marks closer than a tag's width join one tag that shows
+ * their count, so a week of stretches
  * reads as a row of groups, not a column of numbers. A tag goes to the first
  * row where it keeps clear of the last one.
  */
-export function tagsOf(marks: Mark[], since: number, until: number): Tag[] {
+export function tagsOf(marks: Mark[], since: number, until: number, plotWidth = 1000): Tag[] {
   const share = (m: Mark) => (Math.max(since, m.from) - since) / (until - since)
   const groups: Mark[][] = []
+  const latest = new Map<Mark['tone'], Mark[]>()
   for (const m of [...marks].sort((a, b) => a.from - b.from)) {
-    const group = groups.at(-1)
-    if (group && share(m) - share(group[0]) < TAG_SHARE) group.push(m)
-    else groups.push([m])
+    const previous = latest.get(m.tone)
+    const group = previous && share(m) - share(previous[0]) < TAG_SHARE ? previous : undefined
+    if (group) group.push(m)
+    else {
+      const next = [m]
+      groups.push(next)
+      latest.set(m.tone, next)
+    }
   }
   const last: number[] = []
   return groups.map((g) => {
     const at = share(g[0])
     const many = g.length > 1
-    const width = many ? TAG_SHARE * 2.5 : TAG_SHARE
-    let row = last.findIndex((x) => at >= x)
+    const label = many ? `${g.length} аном.` : g[0].label
+    const width = Math.max(TAG_SHARE, (label.length * 7 + 12) / Math.max(1, plotWidth))
+    const end = at + width > 1
+    const left = end ? at - width : at
+    let row = last.findIndex((x) => left >= x)
     if (row === -1) row = last.length
-    last[row] = at + width
-    const tone = TONE_ORDER.find((t) => g.some((m) => m.tone === t)) ?? 'gray'
+    last[row] = left + width
+    const tone = g[0].tone
     return {
       key: g[0].key,
       keys: g.map((m) => m.key),
       at: g[0].from,
-      label: many ? `${g[0].label}–${g.at(-1)!.label} · ${g.length}` : g[0].label,
+      label,
       tone,
-      title: many ? `${g.length} эпизодов: ${g.map((m) => m.label).join(', ')}` : g[0].title,
+      title: many ? `${g.length} аномалий: ${g.map((m) => m.label).join(', ')}` : g[0].title,
       row,
-      end: at + width > 1,
+      end,
     }
   })
 }

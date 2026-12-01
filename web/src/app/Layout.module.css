@@ -165,3 +165,8 @@
   color: inherit;
   text-decoration: none;
 }
+
+.diagnostics {
+  justify-content: center;
+  text-align: center;
+}

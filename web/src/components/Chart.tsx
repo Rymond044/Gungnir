@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Point } from '../api/types'
 import { clock } from '../lib/format'
 import { envelope, line, missing, nearest, niceAxis, runs, timeTicks, x, y, type Frame } from '../lib/scale'
@@ -85,7 +85,7 @@ interface Props {
   loaded?: boolean
   marks?: Mark[]
   onMark?: (key: string | null) => void
-  onMarkClick?: (key: string) => void
+  onMarkClick?: (keys: string[], position: { x: number; y: number }) => void
 }
 
 const W = 1000
@@ -119,6 +119,14 @@ export default function Chart({
   onMarkClick,
 }: Props) {
   const plot = useRef<HTMLDivElement>(null)
+  const [plotWidth, setPlotWidth] = useState(1000)
+  useEffect(() => {
+    const element = plot.current
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => setPlotWidth(entry.contentRect.width))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   const [hover, setHover] = useState<number | null>(null)
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null)
 
@@ -168,7 +176,7 @@ export default function Chart({
       )
     : []
   const visibleMarks = marks.filter((m) => m.to >= since && m.from <= until)
-  const tags = tagsOf(visibleMarks, since, until)
+  const tags = tagsOf(visibleMarks, since, until, plotWidth)
   const lit = new Set(visibleMarks.filter((m) => m.lit).map((m) => m.key))
   const stripsH =
     (strips.length ? STRIP + 4 : 0) + (tags.length ? (Math.max(...tags.map((t) => t.row)) + 1) * TAG : 0)
@@ -250,7 +258,13 @@ export default function Chart({
             onPointerDown={(e) => e.stopPropagation()}
             onMouseEnter={() => onMark?.(t.key)}
             onMouseLeave={() => onMark?.(null)}
-            onClick={() => onMarkClick?.(t.key)}
+            onClick={(e) => {
+              const box = e.currentTarget.getBoundingClientRect()
+              onMarkClick?.(t.keys, {
+                x: e.detail ? e.clientX : box.left,
+                y: e.detail ? e.clientY : box.bottom,
+              })
+            }}
           >
             {t.label}
           </button>

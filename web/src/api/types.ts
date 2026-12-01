@@ -320,6 +320,8 @@ export type EvidenceItem =
   | {
       type: 'record'
       preliminary?: boolean
+      open?: boolean
+      expected?: boolean | null
       id: string
       signal: string
       entity: string
@@ -597,4 +599,5 @@ export interface Audit {
   /** The first snapshot of the host in the interval. */
   data_since: string | null
   stretches: Stretch[]
+  records: RecordItem[]
 }
