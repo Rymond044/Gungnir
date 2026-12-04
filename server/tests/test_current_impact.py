@@ -92,6 +92,75 @@ def test_proposals_expire_after_relief_while_history_stays_harmful(conn, leak):
     assert conn.execute("SELECT harm FROM hypotheses WHERE cause = 'memory_leak'").fetchone()[0]
 
 
+@pytest.mark.parametrize("confirmation_at", [130, 230])
+def test_repeated_victim_impact_restores_the_proposal_and_keeps_both_episodes(conn, confirmation_at):
+    host = seed.add_host(conn)
+    kb = base.load()
+    engine = RuleEngine(kb, P)
+    record(conn, host, "cgroup.mem_bytes", WRITER, 0, detector="growth")
+    seed.samples(
+        conn,
+        host,
+        [
+            (START + timedelta(seconds=t), signal, entity, value)
+            for t in range(10, 180, 5)
+            for signal, entity, value in [
+                ("cpu.user_ratio", "host", 0.01),
+                (SIGNAL, READER, 0.28 if t < 60 or 100 <= t < 140 else 0.0),
+            ]
+        ],
+    )
+    detector = LimitDetector("robust.mad", "anomaly", [Limit(SIGNAL, 0.03, None, "test baseline")])
+    runner = Runner(conn, host, P, [detector], at=START + timedelta(seconds=10))
+    runner.run(START + timedelta(seconds=130))
+    episodes = conn.execute(
+        "SELECT id, started_at, ended_at FROM anomalies WHERE observations_tracked ORDER BY started_at"
+    ).fetchall()
+    assert len(episodes) == 2
+    assert episodes[0][2] == START + timedelta(seconds=60)
+    assert episodes[1][1] == START + timedelta(seconds=100)
+    assert episodes[1][2] is None
+    manager = incidents.Manager(kb, engine)
+    manager.step(conn, host, P, START + timedelta(seconds=10), START + timedelta(seconds=50))
+    proposal = conn.execute(
+        "SELECT id, hypothesis_id FROM proposals WHERE action = 'memory_high' AND state = 'proposed'"
+    ).fetchone()
+    assert proposal
+    original = diagnose(conn, (host, kb, engine), 10, 50)[2]
+    manager.step(conn, host, P, START + timedelta(seconds=50), START + timedelta(seconds=95))
+    assert (
+        conn.execute("SELECT state FROM proposals WHERE id = %s", (proposal[0],)).fetchone()[0] == "expired"
+    )
+    manager.step(conn, host, P, START + timedelta(seconds=95), START + timedelta(seconds=130))
+    assert conn.execute(
+        "SELECT state, target, hypothesis_id FROM proposals WHERE id = %s", (proposal[0],)
+    ).fetchone() == ("proposed", WRITER, proposal[1])
+    ev, d, h = diagnose(conn, (host, kb, engine), 10, 130)
+    assert h.confidence == original.confidence
+    assert h.support == original.support
+    assert h.matched_symptoms == original.matched_symptoms
+    assert {r.id for r in h.hurt} == {str(r[0]) for r in episodes}
+    assert incidents.harm_of(d, ev) == [
+        incidents.Harm((START + timedelta(seconds=a)).timestamp(), (START + timedelta(seconds=b)).timestamp())
+        for a, b in [(10, 60), (100, 130)]
+    ]
+    tree = conn.execute("SELECT tree FROM hypotheses WHERE id = %s", (proposal[1],)).fetchone()[0]
+    assert {s["evidence"]["id"] for s in tree["symptoms"] if s["impact"] and s["hurting"]} == {
+        str(r[0]) for r in episodes
+    }
+    if confirmation_at == 130:
+        assert actions.queue(conn, kb, P, host, proposal[0], "admin", START + timedelta(seconds=130))
+    else:
+        with pytest.raises(actions.Refused, match="observations are stale"):
+            actions.queue(conn, kb, P, host, proposal[0], "admin", START + timedelta(seconds=230))
+    runner.run(START + timedelta(seconds=180))
+    manager.step(conn, host, P, START + timedelta(seconds=130), START + timedelta(seconds=175))
+    assert (
+        conn.execute("SELECT state FROM proposals WHERE id = %s", (proposal[0],)).fetchone()[0] == "expired"
+    )
+    assert conn.execute("SELECT harm FROM hypotheses WHERE id = %s", (proposal[1],)).fetchone()[0]
+
+
 @pytest.mark.parametrize("now, stale", [(50, False), (95, False), (160, True)])
 def test_confirmation_rechecks_observations_even_if_diagnosis_is_behind(conn, leak, now, stale):
     host, kb, engine = leak

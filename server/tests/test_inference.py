@@ -3,7 +3,7 @@ import dataclasses
 import pytest
 
 from gungnir_server import base
-from gungnir_server.evidence import HOST, Evidence, Record, SeenProcess, Value
+from gungnir_server.evidence import HOST, Evidence, Pressure, Record, SeenProcess, Value, current_harm
 from gungnir_server.inference import MATCHED, MISSING, PENDING, UNOBSERVABLE, RuleEngine
 from gungnir_server.params import Params
 
@@ -112,6 +112,48 @@ def test_a_slow_leak_anchors_on_a_growth_record(gate):
     assert "memory_leak" not in engine.diagnose(ev(rec("cgroup.mem_bytes", WRITER, 0), impact)).causes()
     growth = rec("cgroup.mem_bytes", WRITER, 0, detector="growth")
     assert "memory_leak" in engine.diagnose(ev(growth, impact)).causes()
+
+
+@pytest.mark.parametrize(
+    "entity, start, intervals, matched, current",
+    [
+        (READER, 100, ((100, 130),), True, True),
+        (f"{APPS}/app-other.scope", 100, ((100, 130),), True, True),
+        (WRITER, 100, ((100, 130),), False, False),
+        (READER, 43201, ((43201, 43230),), False, False),
+        (READER, 100, ((100, 110),), True, False),
+        (READER, 100, (), True, False),
+    ],
+)
+def test_impact_keeps_all_matching_episodes_without_counting_a_symptom_twice(
+    engine, entity, start, intervals, matched, current
+):
+    growth = rec("cgroup.mem_bytes", WRITER, 0, detector="growth")
+    first = dataclasses.replace(
+        rec("cgroup.mem_pressure_some_ratio", READER, 10),
+        end=60,
+        pressure=Pressure(0.28, 55, 60, ((10, 60),)),
+    )
+    later = dataclasses.replace(
+        rec("cgroup.mem_pressure_some_ratio", entity, start),
+        pressure=Pressure(None, None, None, intervals),
+    )
+    # Non-impact symptoms still choose one item, even if they repeat too.
+    available = [rec("mem.available_bytes", HOST, t, direction="down") for t in (15, 105)]
+    evidence = ev(growth, first, later, *available, until=max(130, start + 29))
+    [h] = [h for h in engine.diagnose(evidence).hypotheses if h.cause == "memory_leak"]
+    [original] = [
+        h
+        for h in engine.diagnose(ev(growth, first, available[0], until=evidence.until)).hypotheses
+        if h.cause == "memory_leak"
+    ]
+    assert h.confidence == original.confidence
+    assert h.support == original.support
+    assert h.matched_symptoms == original.matched_symptoms
+    items = {f.item for f in h.with_status(MATCHED)}
+    assert (later in items) == matched
+    assert first in items and available[0] in items and available[1] not in items
+    assert any(current_harm(i, evidence) for i in h.hurt) == current
 
 
 def test_the_deepest_group_is_the_culprit_and_its_ancestors_are_not_the_others(engine):

@@ -97,6 +97,10 @@ class Hypothesis:
     def with_status(self, status: str) -> list[Found]:
         return [f for f in self.found if f.status == status]
 
+    @property
+    def matched_symptoms(self) -> int:
+        return len({f.symptom for f in self.with_status(MATCHED)})
+
 
 @dataclass(frozen=True)
 class Diagnosis:
@@ -146,7 +150,7 @@ class RuleEngine:
             (h for h in current if h.rejected is None and h.confidence >= self.cutoff),
             key=lambda h: (
                 -h.confidence,
-                -len(h.with_status(MATCHED)),
+                -h.matched_symptoms,
                 -_culprit_score(h),
                 h.cause,
                 h.binding.culprit or "",
@@ -194,16 +198,16 @@ class RuleEngine:
                 continue
             if h.rejected is None:
                 h = replace(h, rejected=BELOW_CUTOFF)
-            key = (len(h.with_status(MATCHED)), h.confidence)
+            key = (h.matched_symptoms, h.confidence)
             if h.cause not in best or key > (
-                len(best[h.cause].with_status(MATCHED)),
+                best[h.cause].matched_symptoms,
                 best[h.cause].confidence,
             ):
                 best[h.cause] = h
         accepted = {h.cause for h in current if h.rejected is None and h.confidence >= self.cutoff}
         ranked = sorted(
             (h for c, h in best.items() if c not in accepted),
-            key=lambda h: (-len(h.with_status(MATCHED)), -h.confidence, h.cause),
+            key=lambda h: (-h.matched_symptoms, -h.confidence, h.cause),
         )
         return tuple(ranked[:NEAR])
 
@@ -361,12 +365,14 @@ class RuleEngine:
         has_leading: bool,
         subject: str | None = None,
     ) -> Hypothesis | None:
-        """Gives each symptom the earliest unused item inside its
-        window: the leading symptom first, then by strength. A candidate the
-        gate refuses comes back marked with the reason."""
+        """Match the leading symptom first, then by strength. Impact keeps
+        every fitting unused item; other symptoms keep the earliest one.
+        Each symptom contributes to confidence once, regardless of item count.
+        A candidate the gate refuses comes back marked with the reason."""
         used: set = set()
         contradicted = False
         outcome: dict[int, Found] = {}
+        impact_items: dict[int, list[Found]] = {}
         order = sorted(
             range(len(rule.symptoms)),
             key=lambda i: (
@@ -398,6 +404,9 @@ class RuleEngine:
             if fits:
                 used.add(fits[0])
                 outcome[i] = Found(m, MATCHED, fits[0])
+                if m.impact and not m.leading and m.strength != CONTRADICTING:
+                    used.update(fits)
+                    impact_items[i] = [Found(m, MATCHED, item) for item in fits]
             elif not self._observable(m, ev):
                 outcome[i] = Found(m, UNOBSERVABLE)
             elif t0 + hi > ev.until:
@@ -431,6 +440,7 @@ class RuleEngine:
         confidence = support * math.prod(
             1 - self.alpha * self._weight(f) for f in weighed if f.status == MISSING and not f.symptom.impact
         )
+        found = tuple(f for i in range(len(rule.symptoms)) for f in impact_items.get(i, [outcome[i]]))
         return Hypothesis(rule.cause, b, confidence, support, t0, found, rule, rejected=rejected, harm=harm)
 
     def _weight(self, f: Found) -> float:
