@@ -105,14 +105,14 @@ side_effects = [{ effect = "the maintenance job takes longer", likelihood = "cha
 provenance = { source = "docs/research/disk-io.md D9; btrfs-balance(8) Performance implications; admin-guide/cgroup-v2 io.max", grade = "documented" }
 
 # Memory. memory.high throttles and reclaims above it and never OOM-kills
-# (admin-guide/cgroup-v2); the share keeps a leak 10 % of room and stops a
-# fast grower where it stands.
+# (admin-guide/cgroup-v2). Limit a leak at its current consumption so that
+# further growth meets the boundary during effect verification (ADR 0074).
 
 [[policy]]
 cause = "memory_leak"
 action = "memory_high"
 target = "culprit"
-parameter = { signal = "cgroup.mem_bytes", share = 1.1 }
+parameter = { signal = "cgroup.mem_bytes", share = 1.0 }
 effectiveness = "typical"
 side_effects = [{ effect = "the culprit runs slower and its own pages are reclaimed or swapped", likelihood = "characteristic" }]
 provenance = { source = "docs/research/memory.md M1; admin-guide/cgroup-v2 memory.high: the main mechanism to control memory usage", grade = "documented" }

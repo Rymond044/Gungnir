@@ -138,13 +138,45 @@ scenarios/suite.sh laptop --pilot          # one pass at middle intensity, about
 scenarios/suite.sh laptop                  # five passes, intensity low, middle, high, about 6 h (a night)
 scenarios/suite.sh laptop --level 2 cpu_hog writeback_storm    # some scenarios at one intensity
 scenarios/actions.sh laptop                # cpu_hog, writeback_storm, two_hogs: a proposal confirmed by the script, about 25 min
-scenarios/leak.sh laptop                   # С-1: a slow leak, 4-6 h, the proposal confirmed by the script
+scenarios/leak.sh laptop --plan            # read-only sizing for isolated С-1; no workload or units
 server replay laptop live --since <first phase> --until <last phase + 5 min>    # also replays incidents
 server compare laptop                      # alerts of thresholds, statistics and the hybrid; causes of the hybrid
 cd server && uv run gungnir-server compare laptop --out ../scenarios/runs/$(date -u +%Y%m%dT%H%M%SZ)-comparison.md
 ```
 
 Each phase's label says the cause and whether someone was hurt: the script measures the victim's own stall (pressure counters of its scope) and calls it harm from 0.10 on; a group held by its own limit is hurt by construction. `runs/<run>.harm.tsv` keeps the measured shares. A phase that hurt nobody should raise no alert; one that did should raise one, and the hybrid should name its cause and culprit. Raw samples live three days: replay within them, and dump the database after a night run.
+
+Isolated С-1 uses a bounded temporary user slice with separate victim/leak
+scopes. `leak.sh HOST` is also plan-only by default; the old automatic-confirmation
+runner has been replaced. See workspace ADR 0074 for the sizing and acceptance
+limits. Restart the server to load the changed memory_leak policy before a
+future authorized pilot, and verify its current-use share in the knowledge UI.
+No restart or workload run is implied by the plan command.
+
+The short pilot and full run need **separate launch authorization**. Start only
+one selected mode, never both as a batch:
+
+```sh
+scenarios/leak.sh laptop --pilot --run     # 20 min including warm-up; NOT slow-leak acceptance
+```
+
+```sh
+scenarios/leak.sh laptop --run             # full growth windows; at most 6 h 30 min
+```
+
+The launcher prints its durable controller unit and ignored evidence directory.
+Inspect its journal/result before starting anything else. Wait for the expected
+memory_hog (pilot) or memory_leak (full) diagnosis with the exact culprit. Confirm
+only memory_high with share=1.0 and signal=cgroup.mem_bytes for that exact leaf
+scope in Chrome; a deduplicated equivalent proposal may name swap_io. The runner
+records its actual cause separately from the expected diagnosis. After successful
+verification use Revert and wait for acknowledged restoration; Keep does not pass
+this restoration check. The runner never confirms, keeps, reverts or imports labels
+on behalf of the operator. Result files distinguish a pilot from full acceptance.
+Before retention expires, preserve raw telemetry and import/reconcile the measured
+phase only after reviewing its timestamps, guard outcomes and cleanup evidence.
+The code is prepared and checked offline; cgroup lifecycle, actual victim impact,
+I/O attribution and action effectiveness await the separately authorized pilot.
 
 Proposals and actions from the server's machine (the scenario scripts use these):
 

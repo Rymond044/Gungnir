@@ -300,3 +300,9 @@ def test_overlap_constraint_is_checked_and_loaded(onto, tmp_path):
     assert rule.leading.overlaps_leading
     with pytest.raises(KnowledgeError, match="overlaps_leading must be true or false"):
         load_rule(onto, tmp_path, text.replace("overlaps_leading = true", 'overlaps_leading = "yes"'))
+
+
+def test_leak_policy_does_not_leave_growth_headroom_before_effect_verification():
+    kb = base.load()
+    [entry] = kb.policy.for_cause("memory_leak")
+    assert (entry.action, entry.signal, entry.share) == ("memory_high", "cgroup.mem_bytes", 1.0)
