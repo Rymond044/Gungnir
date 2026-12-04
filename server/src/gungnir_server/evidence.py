@@ -17,6 +17,14 @@ HOST_WAITING = re.compile(r"(cpu|mem|io)\.pressure_(some|full)_ratio|mem\.direct
 
 
 @dataclass(frozen=True)
+class Pressure:
+    value: float | None
+    at: float | None
+    valid_until: float | None
+    intervals: tuple[tuple[float, float], ...] = ()
+
+
+@dataclass(frozen=True)
 class Record:
     """An anomaly or impact record of one series."""
 
@@ -35,6 +43,7 @@ class Record:
     # The value that opened it.
     value: float | None = None
     preliminary: bool = False
+    pressure: Pressure | None = None
 
 
 @dataclass(frozen=True)
@@ -142,10 +151,27 @@ def shows_harm(item: Item, culprit: str | None, ev: "Evidence", levels: dict[str
         return True
     if culprit and is_host_waiting(item):
         return False
+    if item.pressure is not None:
+        return any(b > ev.since and a < ev.until for a, b in item.pressure.intervals)
     # A group's pressure is judged by the level of its resource on the host.
     host_signal = item.signal.removeprefix("cgroup.").replace("_", ".", 1)
     level = levels.get(item.signal if item.entity == HOST else host_signal)
     return item.kind == "impact" or level is None or item.value is None or item.value >= level
+
+
+def harm_intervals(item: Item, ev: Evidence) -> tuple[tuple[float, float | None], ...]:
+    if isinstance(item, Record):
+        if item.pressure is not None:
+            return tuple((a, b) for a, b in item.pressure.intervals if b > ev.since and a < ev.until)
+        return ((item.start, item.end),)
+    return ((at(item), at(item)),)
+
+
+def current_harm(item: Item, ev: Evidence) -> bool:
+    if isinstance(item, Record) and item.pressure is not None:
+        return any(a < ev.until <= b for a, b in item.pressure.intervals)
+    # Legacy records and non-pressure evidence keep their established semantics.
+    return True
 
 
 def is_host_waiting(item: Item) -> bool:

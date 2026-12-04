@@ -127,6 +127,13 @@ def expire(conn: psycopg.Connection, now: datetime, report: Report) -> None:
             (cutoff,),
         )
         conn.execute("DELETE FROM processes_kept WHERE ts < %s", (cutoff,))
+        conn.execute(
+            "DELETE FROM anomaly_observations o USING anomalies a"
+            " WHERE a.id = o.anomaly_id AND a.replay_id IS NULL AND o.at < %s"
+            " AND NOT EXISTS (SELECT 1 FROM kept_ranges k WHERE k.host_id = a.host_id"
+            " AND o.at >= k.since AND o.at < k.until AND k.reason NOT LIKE 'incident %%')",
+            (cutoff,),
+        )
     # As with creation, finish one partitioned table before locking another.
     with conn.transaction():
         for name, day in partitions(conn, "samples"):

@@ -7,12 +7,15 @@ The interval reaches back by the longest negative window of the rules, so
 that a symptom may precede the leading symptom it is counted from.
 """
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import psycopg
 
 from gungnir_server import telemetry, workload
 from gungnir_server.base import Base
+from gungnir_server.detection import observations
+from gungnir_server.detection.detectors import pressure_levels
 from gungnir_server.evidence import HOST, Event, Evidence, Record, SeenProcess, Value
 from gungnir_server.hosts import Host
 
@@ -77,7 +80,8 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
     rows = conn.execute(
         "SELECT a.id, s.signal, s.entity, a.kind, a.detector, a.direction, a.started_at,"
         " coalesce(a.ended_at, a.observed_until),"
-        " a.level, a.peak_score, a.workload_class, a.context, a.value, a.baseline FROM anomalies a"
+        " a.level, a.peak_score, a.workload_class, a.context, a.value, a.baseline, a.observations_tracked"
+        " FROM anomalies a"
         " JOIN series s ON s.id = a.series_id"
         " WHERE a.host_id = %(h)s AND a.replay_id IS NOT DISTINCT FROM %(r)s"
         " AND a.started_at <= %(until)s AND (coalesce(a.ended_at, a.observed_until) IS NULL OR"
@@ -86,6 +90,7 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
         {"h": host.id, "r": replay_id, "until": until, "early": early},
     ).fetchall()
     records, values = [], []
+    tracked = {}
     for row in rows:
         (
             rid,
@@ -102,6 +107,7 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
             context,
             value,
             basis,
+            observations_tracked,
         ) = row
         if signal not in known:
             continue
@@ -121,10 +127,13 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
             bool((basis or {}).get("preliminary")),
         )
         records.append(record)
+        if observations_tracked:
+            tracked[rid] = record
         for name, attached in (context or {}).items():
             if name in known:
                 values.append(Value(name, entity, attached, record.start, record.id))
-    return records, values
+    pressure = observations.read(conn, tracked, early, until, pressure_levels(host.name))
+    return [replace(r, pressure=pressure[int(r.id)]) if int(r.id) in pressure else r for r in records], values
 
 
 def _events(conn, host, base: Base, early, until) -> list[Event]:

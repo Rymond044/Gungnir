@@ -33,7 +33,7 @@ from psycopg.types.json import Jsonb
 
 from gungnir_server import frame, gather
 from gungnir_server.base import Base
-from gungnir_server.evidence import Evidence, Record, inside
+from gungnir_server.evidence import Evidence, Record, current_harm, harm_intervals, inside
 from gungnir_server.hosts import Host
 from gungnir_server.inference import (
     MATCHED,
@@ -108,10 +108,18 @@ def harm_of(d: Diagnosis, ev: Evidence) -> list[Harm]:
     and the impact records of the interval, except the host's own pressure
     where a culprit's activity explains it (ADR 0065)."""
     items = {i for h in d.harmful() for i in h.hurt}
-    items |= {r for r in ev.records if r.kind == "impact" and inside(r, ev) and r not in d.own}
+    items |= {
+        r
+        for r in ev.records
+        if r.kind == "impact"
+        and inside(r, ev)
+        and r not in d.own
+        and (r.pressure is None or r.pressure.intervals)
+    }
     return [
-        Harm(i.start, i.end) if isinstance(i, Record) else Harm(i.at, i.at)
+        Harm(a, b)
         for i in sorted(items, key=lambda i: i.start if isinstance(i, Record) else i.at)
+        for a, b in harm_intervals(i, ev)
     ]
 
 
@@ -366,7 +374,14 @@ class Manager:
             (incident_id, incident_id),
         )
         seen: set[tuple] = set()
-        for h in d.harmful():
+        eligible = [h for h in d.harmful() if any(current_harm(i, ev) for i in h.hurt)]
+        active = [ids[_key(h)][0] for h in eligible if _key(h) in ids]
+        conn.execute(
+            "UPDATE proposals SET state = 'expired' WHERE incident_id = %s AND state = 'proposed'"
+            " AND NOT (hypothesis_id = ANY(%s))",
+            (incident_id, active),
+        )
+        for h in eligible:
             key = _key(h)
             if key in seen or not h.binding.culprit or key not in ids:
                 continue

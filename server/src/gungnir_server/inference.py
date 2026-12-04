@@ -550,6 +550,7 @@ def as_hypothesis(h: Hypothesis) -> dict:
                 "window": list(f.symptom.window) if f.symptom.window else None,
                 "leading": f.symptom.leading,
                 "impact": f.symptom.impact,
+                "hurting": f.item in h.hurt,
                 "overlaps_leading": f.symptom.overlaps_leading,
                 "source": f.symptom.source,
                 "status": f.status,
@@ -574,6 +575,8 @@ def _culprit_score(h: Hypothesis) -> float:
 def item_dict(item: Item) -> dict:
     kind = {Record: "record", Value: "value", Event: "event", SeenProcess: "process"}[type(item)]
     fields = {k: v for k, v in item.__dict__.items() if v is not None}
+    if isinstance(item, Record) and item.pressure is not None:
+        fields["pressure"] = item.pressure.__dict__
     # An event's own type would hide what kind of item it is.
     if isinstance(item, Event):
         fields["event_type"] = fields.pop("type")

@@ -21,7 +21,7 @@ from gungnir_server import frame, gather, telemetry
 from gungnir_server.base import Base
 from gungnir_server.evidence import Record, inside, is_host_waiting
 from gungnir_server.hosts import Host
-from gungnir_server.inference import MATCHED, InferenceEngine
+from gungnir_server.inference import InferenceEngine
 from gungnir_server.ingest import ActionEntry
 from gungnir_server.pagination import Page, clamp_offset
 from gungnir_server.params import Params
@@ -56,12 +56,13 @@ def queue(
     if busy:
         raise Refused(f"action {busy[0]} must finish before another action is confirmed")
     row = conn.execute(
-        "SELECT pr.action, pr.target, pr.parameter, pr.rollback_after, h.cause FROM proposals pr"
+        "SELECT pr.action, pr.target, pr.parameter, pr.rollback_after, h.cause, h.tree FROM proposals pr"
         " JOIN hypotheses h ON h.id = pr.hypothesis_id WHERE pr.id = %s",
         (proposal_id,),
     ).fetchone()
     assert row is not None
-    action, target, parameter, rollback_after, _cause = row
+    action, target, parameter, rollback_after, _cause, tree = row
+    _require_current_pressure(conn, p, host, tree, now)
     value, share = parameter.get("value"), parameter.get("share")
     if value is None and action not in READS_ITSELF:
         raise Refused("the culprit's use is not known, there is nothing to compute the limit from")
@@ -84,6 +85,35 @@ def queue(
     ).fetchone()
     note(conn, action_id, now, "confirmed", by, {"value": value, "share": share})
     return action_id
+
+
+def _require_current_pressure(conn, p, host, tree, now):
+    """A saved proposal cannot admit a pressure-based action on stale evidence."""
+    hurting = [s for s in tree.get("symptoms", ()) if s.get("hurting")]
+    pressure = [s["evidence"] for s in hurting if (s.get("evidence") or {}).get("pressure") is not None]
+    # Non-pressure evidence and legacy explanations retain their existing contract.
+    if not pressure or len(pressure) != len(hurting):
+        return
+    from gungnir_server.detection.detectors import pressure_levels
+
+    levels = pressure_levels(host.name)
+    cutoff = now - timedelta(seconds=p.stale_after * p.step_s)
+    for item in pressure:
+        row = conn.execute(
+            "SELECT o.value FROM anomalies a JOIN LATERAL"
+            " (SELECT value, valid_until FROM anomaly_observations WHERE anomaly_id = a.id"
+            " AND at < %s ORDER BY at DESC LIMIT 1) o ON true"
+            " WHERE a.id = %s AND a.ended_at IS NULL AND o.valid_until >= %s",
+            (now, int(item["id"]), cutoff),
+        ).fetchone()
+        signal = (
+            item["signal"].removeprefix("cgroup.").replace("_", ".", 1)
+            if item["entity"] != "host"
+            else item["signal"]
+        )
+        if row and row[0] >= levels.get(signal, float("inf")):
+            return
+    raise Refused("current impact is absent or its observations are stale")
 
 
 def effect_after(action: str) -> timedelta:
@@ -320,8 +350,10 @@ class Verifier:
         purpose, while the others' waiting shows in their own groups."""
         ev = gather.evidence(conn, host, self.base, since, until)
         d = self.engine.diagnose(ev)
-        items = {f.item for h in d.harmful() for f in h.with_status(MATCHED) if f.symptom.impact}
-        items |= {r for r in ev.records if r.kind == "impact"}
+        items = {i for h in d.harmful() for i in h.hurt}
+        items |= {
+            r for r in ev.records if r.kind == "impact" and (r.pressure is None or r.pressure.intervals)
+        }
         return sorted(
             f"{r.signal}@{r.entity}"
             for r in items

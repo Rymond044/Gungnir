@@ -17,7 +17,7 @@ from psycopg.types.json import Jsonb
 
 from gungnir_server import frame
 from gungnir_server.baselines import Book, context_on, floor_hour
-from gungnir_server.detection import slices
+from gungnir_server.detection import observations, slices
 from gungnir_server.detection.detectors import (
     BookBaselines,
     Context,
@@ -175,7 +175,9 @@ class Runner:
                 seen.add(ev.key)
                 events += self.tracker.feed(ev)
         events += self.tracker.expire(seen, f.ts.size - start, int(f.ts[-1]))
-        return self.write(events, classes[start:], powers[start:], int(f.ts[-1]))
+        written = self.write(events, classes[start:], powers[start:], int(f.ts[-1]))
+        observations.write(self.conn, self.host, self.replay_id, f, start, self.params.step_s)
+        return written
 
     def write(self, events, classes, powers, until_ms: int) -> int:
         tokens: dict[int, list[int]] = {}
