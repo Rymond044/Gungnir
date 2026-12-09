@@ -280,10 +280,12 @@ class ForestDetector:
                 if not rows:
                     continue
                 window = f.values[rows, max(0, i - p.iforest_window + 1) : i + 1]
-                with np.errstate(all="ignore"):
-                    entity_row = rows[
-                        int(np.nanargmax(np.nan_to_num(np.nanmean(window, axis=1), nan=-np.inf)))
-                    ]
+                present = np.isfinite(window).any(axis=1)
+                if not present.any():
+                    continue
+                means = np.full(len(rows), -np.inf)
+                means[present] = np.nanmean(window[present], axis=1)
+                entity_row = rows[int(np.argmax(means))]
                 basis = {
                     "basis": "forest",
                     "feature": self.features[k],
