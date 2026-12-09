@@ -84,7 +84,15 @@ Each record is two lines: when (start, end or `open`, length), what (kind, detec
 
 - robust: |z|, alarm above 3;
 - threshold and impact: value divided by the limit, alarm above 1 (`>999` when a "below" limit met zero);
+- impact.budget: observed stalled seconds in the trailing minute divided by
+  its allowed pressure budget; it opens at 1 while current pressure is still
+  above the resource's impact level;
 - forest: window score divided by the forest's threshold, alarm above 1.
+
+New groups without their own baseline can be named from their measured share
+of current device I/O, bounded by calibration. This activity alone does not
+establish impact. A conclusive memcg OOM event can establish a group-limit cause
+when periodic polling never saw the group; it does not invent an exact target.
 
 ### Workload classes
 
