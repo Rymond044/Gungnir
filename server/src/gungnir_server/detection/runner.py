@@ -22,6 +22,7 @@ from gungnir_server.detection.detectors import (
     BookBaselines,
     Context,
     Detector,
+    PressureBursts,
     Robust,
     impact,
     pressure_levels,
@@ -106,6 +107,7 @@ def live_detectors(
         *_robust(per_class=True)(conn, host, params),
         *_forest(conn, host, params, store=store),
         impact(host.name),
+        PressureBursts(pressure_levels(host.name)),
         Growth(),
     ]
 

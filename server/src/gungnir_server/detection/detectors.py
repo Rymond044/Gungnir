@@ -301,6 +301,24 @@ def group_cold(
         if not caps:
             return None
         limit = p.noticeable_io_share * max(caps)
+        calibrated = limit
+        rates = [ctx.frame.values[i] for i, s in enumerate(ctx.frame.series) if s.signal == disk]
+        if rates:
+            total = np.nansum(rates, axis=0)[ctx.start :]
+            observed = np.isfinite(rates).any(axis=0)[ctx.start :]
+            floor = p.capacity_floor_share * max(caps)
+            adjusted = np.maximum(floor, p.noticeable_io_share * total)
+            limit = np.where(observed, np.minimum(calibrated, adjusted), calibrated)
+            return Cold(
+                limit,
+                {
+                    "basis": "group cold start",
+                    "capacity_limit": calibrated,
+                    "of": "share of current device throughput, bounded by calibration",
+                    "share": p.noticeable_io_share,
+                    "activity_floor": floor,
+                },
+            )
         return cold(limit, limit, f"{p.noticeable_io_share:.0%} of measured {disk}")
     if signal == "cgroup.mem_bytes":
         total = host_memory(ctx)
@@ -391,7 +409,11 @@ class Robust:
                 scores = np.where(use, beyond, scores)
                 flags = np.where(use, (x < cold.limit) if cold.below else (x > cold.limit), flags)
                 signs = np.where(use, -1.0 if cold.below else 1.0, signs)
-                basis = [b if b is not None else cold.basis for b in basis]
+                cold_basis = [
+                    {**cold.basis, "limit": float(cold.limit[j])} if np.ndim(cold.limit) else cold.basis
+                    for j in range(len(basis))
+                ]
+                basis = [b if b is not None else cold_basis[j] for j, b in enumerate(basis)]
             scores = np.where(np.isnan(x), np.nan, scores)
             out.append(
                 self._evaluation(
@@ -488,3 +510,82 @@ def ewma(x: np.ndarray, lam: float, start: float | None) -> tuple[np.ndarray, fl
         e = v if e is None else lam * v + (1 - lam) * e
         out[j] = e
     return out, (None if e is None else float(e))
+
+
+# Match the existing one-minute forest/runner history; no extra raw query.
+PRESSURE_WINDOW_S = 60.0
+
+
+def pressure_budget(values: np.ndarray, ticks: np.ndarray, p: Params) -> np.ndarray:
+    """Integrate observed stalled time over a trailing minute, without filling gaps."""
+    seconds = ticks / 1000.0
+    duration = np.diff(seconds, prepend=seconds[0] - p.step_s)
+    duration = np.where(duration <= p.stale_after * p.step_s, duration, 0.0)
+    finite = np.isfinite(values)
+    duration = np.where(finite, duration, 0.0)
+    ratios = np.clip(np.nan_to_num(values, nan=0.0), 0.0, 1.0)
+    total = np.r_[0.0, np.cumsum(ratios * duration)]
+    start = seconds - PRESSURE_WINDOW_S
+    left = np.searchsorted(seconds, start, side="right")
+    budget = total[1:] - total[left]
+    # The first retained interval can straddle the left window boundary.
+    partial = np.maximum(0.0, start - (seconds[left] - duration[left]))
+    return np.maximum(0.0, budget - partial * ratios[left])
+
+
+class PressureBursts:
+    """Short group stalls whose accumulated waiting meets the minute's impact budget."""
+
+    name = "impact.budget"
+
+    def __init__(self, levels: dict[str, float]) -> None:
+        self.levels = levels
+
+    def evaluate(self, ctx: Context) -> list[Evaluation]:
+        f, p = ctx.frame, ctx.params
+        out = []
+        for i, meta in enumerate(f.series):
+            if not meta.signal.startswith("cgroup.") or "_pressure_some_ratio" not in meta.signal:
+                continue
+            host = meta.signal.removeprefix("cgroup.").replace("_", ".", 1)
+            level = self.levels.get(host)
+            if level is None:
+                continue
+            x = f.values[i]
+            budget = pressure_budget(x, f.ts, p)[ctx.start :]
+            x = x[ctx.start :]
+            required = level * PRESSURE_WINDOW_S
+            flags = (budget >= required) & (x >= level)
+            scores = np.where(np.isfinite(x), budget / required, np.nan)
+
+            def name(j, meta=meta, x=x, budget=budget, level=level, required=required):
+                return [
+                    RecordSpec(
+                        meta.id,
+                        "up",
+                        {
+                            "basis": "pressure budget",
+                            "window_s": PRESSURE_WINDOW_S,
+                            "stall_seconds": float(budget[j]),
+                            "required_stall_seconds": required,
+                            "limit": level,
+                            "source": "accounting/psi; ADR 0077",
+                        },
+                        float(x[j]),
+                    )
+                ]
+
+            out.append(
+                Evaluation(
+                    f"{self.name}|{meta.id}",
+                    self.name,
+                    "impact",
+                    ctx.ticks,
+                    flags,
+                    scores,
+                    name,
+                    level="noticeable",
+                    open_after=1,
+                )
+            )
+        return out

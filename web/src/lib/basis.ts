@@ -23,6 +23,8 @@ export function against(signal: string, b: Basis): string {
       return `холодный старт: выше ${v(b.limit)} (${b.of === 'spread floor' ? 'минимальный разброс' : b.of === 'background writeback threshold' ? 'порог фонового сброса' : b.of})`
     case 'group cold start':
       return `холодный старт группы: выше ${v(b.limit)} (${b.of})`
+    case 'pressure budget':
+      return `ожидание ${decimal(b.stall_seconds ?? 0, 2)} с за ${b.window_s ?? 60} с (порог ${decimal(b.required_stall_seconds ?? 0, 2)} с)`
     case 'threshold':
       return b.above !== undefined ? `порог: выше ${v(b.above)}` : `порог: ниже ${v(b.below)}`
     case 'growth': {

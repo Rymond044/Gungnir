@@ -50,6 +50,10 @@ export function recordLimit(r: RecordRow): LimitLine | null {
     case 'cold start':
     case 'group cold start':
       return b.limit !== undefined ? { value: b.limit, label: 'холодный старт', color: cold } : null
+    case 'pressure budget':
+      return b.limit !== undefined
+        ? { value: b.limit, label: 'уровень ожидания', color: 'var(--ochre)' }
+        : null
     case 'threshold': {
       const value = b.above ?? b.below
       return value !== undefined ? { value, label: 'порог', color: 'var(--ochre)' } : null
@@ -72,6 +76,7 @@ export function scoreText(r: Pick<RecordRow, 'detector' | 'peak_score' | 'baseli
   const s = score > 999 ? '>999' : decimal(score, score < 10 ? 2 : 1)
   if (r.detector.startsWith('robust') && r.baseline.basis === 'baseline') return `|z| = ${s}`
   if (r.detector === 'iforest') return `×${s} порога леса`
+  if (r.detector === 'impact.budget') return `×${s} бюджета ожидания`
   if (r.detector === 'growth') return `×${s} минимума роста`
   return `×${s} предела`
 }

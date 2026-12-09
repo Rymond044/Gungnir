@@ -198,6 +198,11 @@ def against(signal: str, basis: dict) -> str:
         )
     if kind == "group cold start":
         return f"cold start of a group: above {format_value(signal, basis['limit'])} ({basis['of']})"
+    if kind == "pressure budget":
+        return (
+            f"pressure: {basis['stall_seconds']:.2f} stalled seconds in {basis['window_s']:g} s"
+            f" (budget {basis['required_stall_seconds']:.2f} s)"
+        )
     if kind == "threshold":
         if basis.get("above") is not None:
             return f"limit above {format_value(signal, basis['above'])}"

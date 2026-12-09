@@ -262,6 +262,7 @@ export const detectorNames: Record<string, string> = {
   'robust.ewma': 'дрейф от нормы (EWMA)',
   iforest: 'Isolation Forest',
   impact: 'вред',
+  'impact.budget': 'накопленное ожидание',
   growth: 'устойчивый рост',
 }
 
