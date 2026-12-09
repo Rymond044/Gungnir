@@ -322,6 +322,11 @@ class RuleEngine:
         """One hypothesis for each time the leading symptom was seen: a build
         at two and another at six are two stretches of activity. Of the
         candidates of one time, a hypothesis beats a refused one."""
+        direct = []
+        for symptom in rule.symptoms:
+            if symptom.sufficient and not symptom.leading:
+                anchor = replace(symptom, leading=True, window=None)
+                direct += self._evaluate(replace(rule, symptoms=(anchor,)), ev, b)
         leading = rule.leading
         anchors = {
             (
@@ -336,7 +341,7 @@ class RuleEngine:
         has_leading = bool(anchors)
         if not has_leading:
             if self._observable(leading, ev):
-                return []
+                return direct
             # Windows then count from the earliest matched symptom.
             times = [
                 at(i)
@@ -346,15 +351,18 @@ class RuleEngine:
                 if self._matches(m, i, b)
             ]
             if not times:
-                return []
+                return direct
             anchors = {(min(times), None)}
         found = [
-            h for t0, subject in sorted(anchors) if (h := self._assign(rule, ev, b, t0, has_leading, subject))
+            h
+            for t0, subject in sorted(anchors)
+            for operation in (("read", "write") if rule.same_io_direction else (None,))
+            if (h := self._assign(rule, ev, b, t0, has_leading, subject, operation))
         ]
         accepted = [h for h in found if h.rejected is None]
         if accepted:
-            return accepted
-        return [max(found, key=lambda h: h.confidence)] if found else []
+            return direct + accepted
+        return direct + ([max(found, key=lambda h: h.confidence)] if found else [])
 
     def _assign(
         self,
@@ -364,6 +372,7 @@ class RuleEngine:
         t0: float,
         has_leading: bool,
         subject: str | None = None,
+        operation: str | None = None,
     ) -> Hypothesis | None:
         """Match the leading symptom first, then by strength. Impact keeps
         every fitting unused item; other symptoms keep the earliest one.
@@ -383,6 +392,10 @@ class RuleEngine:
         for i in order:
             m = rule.symptoms[i]
             lo, hi = m.window or (0, 0)
+            if m.sufficient and not m.leading:
+                # A standalone event does not establish a different group's impact.
+                outcome[i] = Found(m, MISSING)
+                continue
             if m.leading and not has_leading:
                 outcome[i] = Found(m, UNOBSERVABLE)
                 continue
@@ -391,6 +404,7 @@ class RuleEngine:
                 for item in ev.between(m.kind, t0 + lo, t0 + hi)
                 if item not in used
                 and self._matches(m, item, b)
+                and (operation is None or _io_operation(item) in (None, operation))
                 # A limit's leading group is its subject, not any other
                 # group whose pressure or OOM happened nearby.
                 and (subject is None or m.role != "others" or _group(item) == subject)
@@ -562,6 +576,7 @@ def as_hypothesis(h: Hypothesis) -> dict:
                 "impact": f.symptom.impact,
                 "hurting": f.item in h.hurt,
                 "overlaps_leading": f.symptom.overlaps_leading,
+                "sufficient": f.symptom.sufficient,
                 "source": f.symptom.source,
                 "status": f.status,
                 "evidence": item_dict(f.item) if f.item else None,
@@ -622,3 +637,11 @@ def _process_on(role: str, group: str | None, b: Binding) -> bool:
     if role == "culprit":
         return b.culprit is not None and within(group, b.culprit)
     return b.culprit is None or not related(group, b.culprit)
+
+
+def _io_operation(item: Item) -> str | None:
+    if isinstance(item, Record | Value):
+        for operation in ("read", "write"):
+            if item.signal.startswith((f"disk.{operation}_", f"cgroup.{operation}_")):
+                return operation
+    return None

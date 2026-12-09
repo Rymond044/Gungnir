@@ -33,7 +33,7 @@ CATEGORY = {"anomaly": "signal", "value": "signal", "event": "event", "process":
 FIELDS = {
     "anomaly": {"direction", "record", "level", "detector", "overlaps_leading"},
     "value": {"at_most", "above"},
-    "event": set(),
+    "event": {"sufficient"},
     "process": set(),
 }
 COMMON = {"role", "leading", "window", "strength", "impact", "provenance"}
@@ -58,6 +58,7 @@ class Symptom:
     at_most: float | None = None
     above: float | None = None
     overlaps_leading: bool = False
+    sufficient: bool = False
     source: str = ""
     grade: str = ""
 
@@ -72,6 +73,7 @@ class Rule:
     source: str
     grade: str
     where: str
+    same_io_direction: bool = False
 
     @property
     def leading(self) -> Symptom:
@@ -135,9 +137,11 @@ class _Checker:
             self.fail(f"unknown cause '{item.get('cause')}'")
             return None
         self.where = f"{self.where} ({cause.name})"
-        unknown = set(item) - {"cause", "requires", "excludes", "symptom", "provenance"}
+        unknown = set(item) - {"cause", "requires", "excludes", "symptom", "provenance", "same_io_direction"}
         if unknown:
             self.fail(f"unknown fields {', '.join(sorted(unknown))}")
+        if not isinstance(item.get("same_io_direction", False), bool):
+            self.fail("same_io_direction must be true or false")
         items = item.get("symptom", [])
         found = [self.symptom(m, n) for n, m in enumerate(items, 1)]
         symptoms = tuple(m for m in found if m is not None)
@@ -156,6 +160,7 @@ class _Checker:
             item["provenance"]["source"],
             item["provenance"]["grade"],
             self.where,
+            item.get("same_io_direction", False),
         )
 
     def symptom(self, m: dict, n: int) -> Symptom | None:
@@ -190,6 +195,12 @@ class _Checker:
             self.fail(f"{where}: leading and impact are true or false")
         if strength == CONTRADICTING and (leading or impact):
             self.fail(f"{where}: a contradicting symptom is neither the leading symptom nor impact")
+        sufficient = m.get("sufficient", False)
+        if not isinstance(sufficient, bool) or (
+            sufficient
+            and (kind != "event" or role != "host" or strength != "characteristic" or not impact or leading)
+        ):
+            self.fail(f"{where}: sufficient requires a non-leading characteristic host impact event")
         window = self.window(m.get("window"), leading, where)
         if len(self.problems) > before:
             return None
@@ -201,6 +212,7 @@ class _Checker:
             leading,
             impact,
             window,
+            sufficient=sufficient,
             source=m["provenance"]["source"],
             grade=m["provenance"]["grade"],
         )
@@ -320,6 +332,8 @@ class _Checker:
 
     def whole(self, ms: tuple[Symptom, ...], culprit: str | None, conditions: dict) -> None:
         """What ADR 0034 asks of a rule as a whole."""
+        if culprit and any(m.sufficient for m in ms):
+            self.fail("a sufficient event cannot establish a culprit binding")
         leading = [m for m in ms if m.leading]
         if len(leading) != 1:
             self.fail("needs exactly one leading symptom")

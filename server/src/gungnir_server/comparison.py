@@ -173,7 +173,7 @@ def score_causes(
     late: float = 0.0,
 ) -> None:
     """Top-1 and top-3 of the cause, the culprit of the right cause, and a
-    proposal against that culprit, over the found fault phases with a cause."""
+    proposal against that culprit, over all harmful phases with a labeled cause."""
     for w in windows:
         if not w.harm or w.cause is None:
             continue

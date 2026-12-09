@@ -228,6 +228,9 @@ export interface Norm {
 export interface Basis {
   preliminary?: boolean
   history_hours?: number
+  window_s?: number
+  stall_seconds?: number
+  required_stall_seconds?: number
   basis?: string
   median?: number
   mad?: number
@@ -349,6 +352,7 @@ export interface FoundSymptom {
   leading: boolean
   impact: boolean
   overlaps_leading?: boolean
+  sufficient?: boolean
   source: string
   status: SymptomStatus
   evidence: (EvidenceItem & Record<string, unknown>) | null
@@ -436,6 +440,7 @@ export interface RuleSymptom {
   leading: boolean
   impact: boolean
   overlaps_leading?: boolean
+  sufficient?: boolean
   window: [number, number] | null
   direction: string | null
   record: string
@@ -448,6 +453,7 @@ export interface RuleSymptom {
 }
 
 export interface RuleInfo {
+  same_io_direction?: boolean
   cause: string
   file: string
   source: string

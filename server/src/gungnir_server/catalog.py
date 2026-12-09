@@ -57,6 +57,7 @@ def _rule(rule: Rule) -> dict:
         "file": _domain(rule.where),
         "source": rule.source,
         "grade": rule.grade,
+        "same_io_direction": rule.same_io_direction,
         "requires": {k: sorted(v) for k, v in rule.requires.items()},
         "excludes": {k: sorted(v) for k, v in rule.excludes.items()},
         "symptoms": [
@@ -68,6 +69,7 @@ def _rule(rule: Rule) -> dict:
                 "leading": m.leading,
                 "impact": m.impact,
                 "overlaps_leading": m.overlaps_leading,
+                "sufficient": m.sufficient,
                 "window": list(m.window) if m.window else None,
                 "direction": m.direction,
                 "record": m.record,

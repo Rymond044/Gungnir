@@ -46,6 +46,7 @@ function conditionText(c: Record<string, string[]>): string {
 
 function details(s: RuleSymptom): string {
   const out: string[] = []
+  if (s.sufficient) out.push('события достаточно для диагноза без остальных симптомов; цель не определяется')
   if (s.overlaps_leading) out.push('запись продолжается в момент ведущего симптома')
   if (s.direction) out.push(directionNames[s.direction])
   if (s.record !== 'any') out.push(`только ${kindNames[s.record]}`)
@@ -101,6 +102,14 @@ export default function Cause() {
           <span>{info.resources.map((r) => named(resourceNames, r)).join(', ')}</span>
           <span>виновник</span>
           <span>{info.culprit ? <Key>{info.culprit}</Key> : 'нет: причина не в одной программе'}</span>
+          {rule?.same_io_direction && (
+            <>
+              <span>операции I/O</span>
+              <span>
+                активность, число операций и размер запроса относятся к одному направлению: чтению или записи
+              </span>
+            </>
+          )}
           {rule && Object.keys(rule.requires).length > 0 && (
             <>
               <span>требует</span>

@@ -169,23 +169,22 @@ cause = "memory_exhaustion"
 provenance = { source = "docs/research/memory.md M3; Bovet p. 710; Gregg pp. 308, 316", grade = "documented" }
 
 [[rule.symptom]]
+event = "oom_kill"
+leading = true
+strength = "characteristic"
+impact = true
+provenance = { source = "mm/oom_kill.c: global Out of memory kill message; memcg kills have a distinct event", grade = "documented" }
+
+[[rule.symptom]]
 anomaly = "mem.oom_kills"
 direction = "up"
 record = "impact"
 level = "severe"
 role = "host"
-leading = true
-strength = "characteristic"
-impact = true
-provenance = { source = "/proc/vmstat oom_kill; Gregg p. 324", grade = "documented" }
-
-# The host-wide killer only: a kill inside a group at its limit prints
-# "Memory cgroup out of memory" instead (M4).
-[[rule.symptom]]
-event = "oom_kill"
 window = [-30, 30]
-strength = "characteristic"
-provenance = { source = "mm/oom_kill.c: \"Out of memory: Killed process\"", grade = "documented" }
+strength = "typical"
+impact = true
+provenance = { source = "/proc/vmstat oom_kill counts both global and memcg kills", grade = "documented" }
 
 [[rule.symptom]]
 anomaly = "mem.available_bytes"
@@ -264,9 +263,11 @@ impact = true
 provenance = { source = "admin-guide/cgroup-v2 memory.max: the OOM killer is invoked in the cgroup", grade = "documented" }
 
 [[rule.symptom]]
-event = ["memcg_oom_kill", "unit_out_of_memory"]
+event = "memcg_oom_kill"
 window = [0, 300]
-strength = "possible"
+strength = "characteristic"
+impact = true
+sufficient = true
 provenance = { source = "mm/oom_kill.c \"Memory cgroup out of memory\"; systemd SD_MESSAGE_UNIT_OUT_OF_MEMORY", grade = "documented" }
 
 #################################################################

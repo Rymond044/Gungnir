@@ -67,6 +67,7 @@ export function Symptom({ s, host, offset }: { s: FoundSymptom; host: string; of
             {symptomNames(s.kind, s.names)}
           </span>
           <Chip tone={STRENGTH_TONE[s.strength]}>{strengthNames[s.strength]}</Chip>
+          {s.sufficient && <Chip tone="blue">достаточное событие</Chip>}
           {s.leading && <Chip tone="ochre">ведущий</Chip>}
           {s.impact && <Chip tone="red">вред</Chip>}
         </div>

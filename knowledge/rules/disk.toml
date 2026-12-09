@@ -200,6 +200,7 @@ provenance = { source = "admin-guide/cgroup-v2 memory.high: over the boundary th
 
 [[rule]]
 cause = "small_random_io"
+same_io_direction = true
 excludes = { culprit_class = "maintenance" }
 provenance = { source = "docs/research/disk-io.md D3; Gregg pp. 430-431, 440, 461", grade = "documented" }
 
