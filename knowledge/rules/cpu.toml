@@ -29,6 +29,7 @@ anomaly = "cpu.idle_ratio"
 direction = "down"
 role = "host"
 window = [-15, 30]
+timing = "overlap"
 strength = "characteristic"
 provenance = { source = "Gregg p. 226: at 100 % utilization threads wait to run", grade = "documented" }
 

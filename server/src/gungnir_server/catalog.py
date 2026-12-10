@@ -69,6 +69,7 @@ def _rule(rule: Rule) -> dict:
                 "leading": m.leading,
                 "impact": m.impact,
                 "overlaps_leading": m.overlaps_leading,
+                "timing": m.timing,
                 "sufficient": m.sufficient,
                 "window": list(m.window) if m.window else None,
                 "direction": m.direction,

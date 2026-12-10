@@ -399,9 +399,14 @@ class RuleEngine:
             if m.leading and not has_leading:
                 outcome[i] = Found(m, UNOBSERVABLE)
                 continue
+            candidates = (
+                ev.overlapping_records(t0 + lo, t0 + hi)
+                if m.timing == "overlap"
+                else ev.between(m.kind, t0 + lo, t0 + hi)
+            )
             fits = [
                 item
-                for item in ev.between(m.kind, t0 + lo, t0 + hi)
+                for item in candidates
                 if item not in used
                 and self._matches(m, item, b)
                 and (operation is None or _io_operation(item) in (None, operation))
@@ -576,6 +581,7 @@ def as_hypothesis(h: Hypothesis) -> dict:
                 "impact": f.symptom.impact,
                 "hurting": f.item in h.hurt,
                 "overlaps_leading": f.symptom.overlaps_leading,
+                "timing": f.symptom.timing,
                 "sufficient": f.symptom.sufficient,
                 "source": f.symptom.source,
                 "status": f.status,

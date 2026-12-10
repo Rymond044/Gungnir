@@ -302,6 +302,17 @@ def test_overlap_constraint_is_checked_and_loaded(onto, tmp_path):
         load_rule(onto, tmp_path, text.replace("overlaps_leading = true", 'overlaps_leading = "yes"'))
 
 
+def test_state_timing_is_explicit_and_cannot_change_a_leading_symptom(onto, tmp_path):
+    text = GOOD_RULE.replace("window = [-15, 60]", 'window = [-15, 60]\ntiming = "overlap"')
+    [rule] = load_rule(onto, tmp_path, text).values()
+    assert rule.leading.timing == "onset" and rule.symptoms[1].timing == "overlap"
+    for invalid in ('"other"', "true"):
+        with pytest.raises(KnowledgeError, match="timing must be"):
+            load_rule(onto, tmp_path, text.replace('timing = "overlap"', f"timing = {invalid}"))
+    with pytest.raises(KnowledgeError, match="non-leading"):
+        load_rule(onto, tmp_path, GOOD_RULE.replace("leading = true", 'leading = true\ntiming = "overlap"'))
+
+
 def test_leak_policy_does_not_leave_growth_headroom_before_effect_verification():
     kb = base.load()
     [entry] = kb.policy.for_cause("memory_leak")

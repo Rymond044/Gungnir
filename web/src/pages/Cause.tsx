@@ -48,6 +48,7 @@ function details(s: RuleSymptom): string {
   const out: string[] = []
   if (s.sufficient) out.push('события достаточно для диагноза без остальных симптомов; цель не определяется')
   if (s.overlaps_leading) out.push('запись продолжается в момент ведущего симптома')
+  if (s.timing === 'overlap') out.push('состояние пересекает временное окно')
   if (s.direction) out.push(directionNames[s.direction])
   if (s.record !== 'any') out.push(`только ${kindNames[s.record]}`)
   if (s.level) out.push(`уровень ${levelNames[s.level]}`)

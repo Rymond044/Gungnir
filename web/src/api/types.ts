@@ -353,6 +353,7 @@ export interface FoundSymptom {
   leading: boolean
   impact: boolean
   overlaps_leading?: boolean
+  timing?: 'onset' | 'overlap'
   sufficient?: boolean
   source: string
   status: SymptomStatus
@@ -441,6 +442,7 @@ export interface RuleSymptom {
   leading: boolean
   impact: boolean
   overlaps_leading?: boolean
+  timing?: 'onset' | 'overlap'
   sufficient?: boolean
   window: [number, number] | null
   direction: string | null

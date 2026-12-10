@@ -73,6 +73,7 @@ export function Symptom({ s, host, offset }: { s: FoundSymptom; host: string; of
         </div>
         <span className={styles.faint} style={{ fontSize: 12.5 }}>
           на: {roleNames[s.role] ?? s.role} · {symptomWindow(s.window)}
+          {s.timing === 'overlap' && ' · состояние пересекает это окно'}
           {s.overlaps_leading && ' · запись перекрывает ведущий симптом'} · <Key>{s.names.join(' | ')}</Key>
         </span>
       </div>

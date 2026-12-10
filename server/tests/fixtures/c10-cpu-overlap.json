@@ -1,0 +1,64 @@
+{
+  "records": [
+    {
+      "id": "37731",
+      "signal": "cpu.idle_ratio",
+      "entity": "host",
+      "kind": "anomaly",
+      "detector": "robust.mad",
+      "direction": "down",
+      "start": 1796922951.84,
+      "end": 1796923181.84,
+      "level": null,
+      "score": 18.80772472464677,
+      "workload_class": "interactive",
+      "value": 0.8240352811466373,
+      "preliminary": false,
+      "pressure": null
+    },
+    {
+      "id": "37744",
+      "signal": "cgroup.cpu_cores",
+      "entity": "user.slice/user-1000.slice/user@1000.service/app.slice/gungnir-demo-20261210T171549Z-rollback-culprit.scope",
+      "kind": "anomaly",
+      "detector": "robust.mad",
+      "direction": "up",
+      "start": 1796923046.84,
+      "end": 1796923176.84,
+      "level": null,
+      "score": 5.372020669198226,
+      "workload_class": "interactive",
+      "value": 1.8611615441735443,
+      "preliminary": false,
+      "pressure": null
+    },
+    {
+      "id": "37743",
+      "signal": "cgroup.cpu_pressure_some_ratio",
+      "entity": "user.slice/user-1000.slice/user@1000.service/app.slice/gungnir-demo-20261210T171549Z-rollback-victim.scope",
+      "kind": "impact",
+      "detector": "impact.budget",
+      "direction": "up",
+      "start": 1796923051.84,
+      "end": 1796923176.84,
+      "level": "noticeable",
+      "score": 8.584255423747585,
+      "workload_class": "interactive",
+      "value": 0.8719846149476812,
+      "preliminary": false,
+      "pressure": {
+        "value": 0.8622830176167572,
+        "at": 1796923076.84,
+        "valid_until": 1796923081.0,
+        "intervals": [
+          [
+            1796923051.84,
+            1796923081.0
+          ]
+        ]
+      }
+    }
+  ],
+  "since": 1796923041.84,
+  "until": 1796923081.0
+}

@@ -108,6 +108,9 @@ class Evidence:
         times, items = self._by_time[kind]
         return items[bisect_left(times, lo) : bisect_right(times, hi)]
 
+    def overlapping_records(self, lo: float, hi: float) -> list["Record"]:
+        return [r for r in self.between("anomaly", float("-inf"), hi) if r.end is None or r.end >= lo]
+
     @cached_property
     def _by_time(self) -> dict[str, tuple[list[float], list["Item"]]]:
         out = {}

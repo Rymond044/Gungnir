@@ -31,7 +31,7 @@ PROCESS_ROLES = ("culprit", "others", "host")
 # Where each kind looks its names up in the ontology.
 CATEGORY = {"anomaly": "signal", "value": "signal", "event": "event", "process": "process"}
 FIELDS = {
-    "anomaly": {"direction", "record", "level", "detector", "overlaps_leading"},
+    "anomaly": {"direction", "record", "level", "detector", "overlaps_leading", "timing"},
     "value": {"at_most", "above"},
     "event": {"sufficient"},
     "process": set(),
@@ -58,6 +58,7 @@ class Symptom:
     at_most: float | None = None
     above: float | None = None
     overlaps_leading: bool = False
+    timing: str = "onset"
     sufficient: bool = False
     source: str = ""
     grade: str = ""
@@ -266,6 +267,11 @@ class _Checker:
         overlaps = m.get("overlaps_leading", False)
         if not isinstance(overlaps, bool):
             self.fail(f"{where}: overlaps_leading must be true or false")
+        timing = m.get("timing", "onset")
+        if timing not in ("onset", "overlap"):
+            self.fail(f"{where}: timing must be onset or overlap")
+        elif timing == "overlap" and out.leading:
+            self.fail(f"{where}: overlap timing requires a non-leading anomaly")
         return replace(
             out,
             direction=direction,
@@ -273,6 +279,7 @@ class _Checker:
             level=level,
             detectors=detectors,
             overlaps_leading=overlaps,
+            timing=timing,
         )
 
     def _value(self, m: dict, out: Symptom, where: str) -> Symptom:
