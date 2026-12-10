@@ -158,8 +158,7 @@ class Runner:
                 if start < f.ts.size:
                     written += self.step(f, start)
                 else:
-                    ticks = max(1, int((end - self.at).total_seconds() / self.params.step_s))
-                    events = self.tracker.expire(set(), ticks, frame.to_ms(end))
+                    events = self.tracker.expire_idle(frame.to_ms(end))
                     written += self.write(events, [], [], frame.to_ms(end))
                 self.at = end
                 if self.replay_id is None:

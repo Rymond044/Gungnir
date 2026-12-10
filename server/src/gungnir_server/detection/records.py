@@ -184,6 +184,21 @@ class Tracker:
         ended = max(ended_ms, current["started"])
         return Closed(current["token"], key, ended, current["peak"], current["ids"])
 
+    def expire_idle(self, until_ms: int) -> list[Event]:
+        """No observed tick is not a missing value. Only a real stale gap
+        ends a pending streak or an open record between collection ticks."""
+        events: list[Event] = []
+        step_ms = int(self.params.step_s * 1000)
+        gap_ms = self.params.stale_after * step_ms
+        for key, track in list(self.tracks.items()):
+            if until_ms - track["seen"] <= gap_ms:
+                continue
+            current = track.get("open")
+            if current:
+                events.append(self._close(key, track, current["last_hit"] + step_ms))
+            del self.tracks[key]
+        return events
+
     def expire(self, seen: set[str], ticks: int, last_ms: int) -> list[Event]:
         """Keys a step did not evaluate at all (a group that ended, a series
         no longer checked): their open records age by the step's ticks."""
