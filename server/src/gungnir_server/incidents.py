@@ -24,7 +24,7 @@ a replay's incidents carry its id and read only its records.
 import json
 import logging
 import statistics
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 
@@ -44,7 +44,7 @@ from gungnir_server.inference import (
 )
 from gungnir_server.pagination import Page, clamp_offset
 from gungnir_server.params import Params
-from gungnir_server.policy import Entry
+from gungnir_server.policy import Advisory, Entry
 from gungnir_server.rules import CULPRIT_CLASS, STRENGTHS
 from gungnir_server.telemetry import RAW_SAMPLES
 
@@ -223,8 +223,8 @@ class Manager:
             assert step.incident is not None
             seen_until = until if step.closed_at is None else _at(step.closed_at)
             conn.execute(
-                "UPDATE incidents SET last_harm_at = %s WHERE id = %s",
-                (_at(step.incident.last_harm), incident_id),
+                "UPDATE incidents SET last_harm_at = %s, advisories = %s WHERE id = %s",
+                (_at(step.incident.last_harm), Jsonb([asdict(a) for a in d.advisories]), incident_id),
             )
             self._hypotheses(conn, incident_id, d, seen_until)
             self._proposals(conn, host, p, incident_id, d, ev, seen_until)
@@ -599,6 +599,7 @@ class Incident:
     summary: IncidentSummary
     hypotheses: list[HypothesisRow]
     proposals: list[ProposalRow]
+    advisories: list[Advisory]
 
 
 SUMMARY = (
@@ -668,8 +669,12 @@ def one(conn: psycopg.Connection, host: Host, incident_id: int) -> Incident | No
         " ORDER BY p.rank, p.id",
         (incident_id,),
     ).fetchall()
+    advice = conn.execute("SELECT advisories FROM incidents WHERE id = %s", (incident_id,)).fetchone()[0]
     return Incident(
-        IncidentSummary(*row), [HypothesisRow(*h) for h in hyps], [ProposalRow(*p) for p in props]
+        IncidentSummary(*row),
+        [HypothesisRow(*h) for h in hyps],
+        [ProposalRow(*p) for p in props],
+        [Advisory(**a) for a in advice],
     )
 
 

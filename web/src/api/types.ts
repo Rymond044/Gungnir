@@ -169,6 +169,7 @@ export interface Incident {
   summary: IncidentSummary
   hypotheses: IncidentHypothesis[]
   proposals: Proposal[]
+  advisories: Advisory[]
 }
 
 /** [ms, mean, min, max] */

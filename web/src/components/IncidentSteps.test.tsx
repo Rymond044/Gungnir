@@ -14,6 +14,7 @@ vi.mock('../api/hooks', () => ({
   }),
 }))
 const incident: Incident = {
+  advisories: [],
   summary: {
     id: 1,
     opened_at: '2026-11-15T10:00:00Z',

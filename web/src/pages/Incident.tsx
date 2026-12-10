@@ -25,7 +25,15 @@ import {
 import ui from '../components/ui.module.css'
 import { actionStates, outcomes, sideEffectText } from '../lib/actions'
 import { dayClock, duration, formatNumber, formatValue, ms, span } from '../lib/format'
-import { actionNames, causeNames, classNames, likelihoodNames, named, signalNames } from '../lib/names'
+import {
+  actionNames,
+  causeNames,
+  classNames,
+  likelihoodNames,
+  named,
+  resourceNames,
+  signalNames,
+} from '../lib/names'
 import { useNow } from '../lib/useNow'
 
 const STATES: Record<Proposal['state'], { label: string; tone: Tone }> = {
@@ -117,6 +125,18 @@ export default function Incident() {
       </details>
 
       <Proposals host={host} incident={incident.data} open={open} offset={offset} now={now} />
+
+      {incident.data.advisories?.length > 0 && (
+        <Panel title="Рекомендации по ресурсам" aside="без вмешательства">
+          {incident.data.advisories.map((advice, index) => (
+            <div key={index} style={{ marginBottom: 10 }}>
+              <b>{named(resourceNames, advice.resource ?? '')}</b>
+              <p>{advice.text}</p>
+              <Source source={advice.source} />
+            </div>
+          ))}
+        </Panel>
+      )}
 
       <Records host={host} incident={s.id} offset={offset} now={now} />
 
