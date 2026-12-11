@@ -156,7 +156,7 @@ pub fn matches(root: &Path, c: &FileChange, value: &str) -> Result<bool, String>
     Ok(match &c.key {
         Some(key) => {
             let (dev, name) = key.split_once(' ').unwrap_or((key, ""));
-            io_limit(&text, dev, name).as_deref() == Some(value)
+            io_limit(&text, dev, name).as_deref().unwrap_or("max") == value
         }
         None => text == value,
     })
@@ -244,6 +244,36 @@ mod tests {
         revert(&root, &plan[0]).unwrap();
         assert!(!holds(&root, &plan[0]).unwrap());
         assert!(super::plan(kind, "app.scope", &root.join("app.scope"), Some(1000.0), None).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_removed_io_max_row_matches_unlimited_after_restoration() {
+        let root = group("io-unlimited-readback", &[("io.stat", "259:0 wbytes=900\n"), ("io.max", "")]);
+        let change = plan(
+            Kind::IoMax { key: "wbps", stat: "wbytes" },
+            "app.scope",
+            &root.join("app.scope"),
+            Some(40e6),
+            None,
+        )
+        .unwrap()
+        .remove(0);
+        apply(&root, &change).unwrap();
+        assert!(holds(&root, &change).unwrap());
+        revert(&root, &change).unwrap();
+        // The kernel removes an all-unlimited device row instead of retaining
+        // the command text written to this regular-file fixture.
+        std::fs::write(root.join("app.scope/io.max"), "").unwrap();
+        assert!(matches(&root, &change, "max").unwrap());
+        assert!(!holds(&root, &change).unwrap());
+        std::fs::write(root.join("app.scope/io.max"), "259:0 rbps=9000000\n8:0 wbps=1234567\n").unwrap();
+        assert!(matches(&root, &change, "max").unwrap());
+        std::fs::write(root.join("app.scope/io.max"), "259:0 wbps=3000000\n").unwrap();
+        assert!(!matches(&root, &change, "max").unwrap());
+        assert!(!holds(&root, &change).unwrap());
+        std::fs::remove_file(root.join("app.scope/io.max")).unwrap();
+        assert!(matches(&root, &change, "max").is_err());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
