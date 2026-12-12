@@ -244,12 +244,43 @@ python3 scenarios/demo.py laptop rollback                    # ineffective actio
 python3 scenarios/demo.py laptop expected                    # real offline build, expected annotation
 ```
 
-The runner preserves local evidence and imports fresh `normal=false` labels;
-no leak, full control suite, replay or historical rescoring is included.
-After successful verification, use Revert in Chrome when prompted. The runner
-waits for actuator acknowledgement and checks the original file value before
-stopping its scopes. Evidence and actual results are recorded in the
-[2026-11-25 review](../docs/reviews/2026-11-25-demonstrations.md).
+The three-story runner preserves local evidence and imports fresh
+`normal=false` labels; no leak, full control suite, replay or historical
+rescoring is included. After successful verification, use Revert in Chrome
+when prompted. It waits for actuator acknowledgement and checks the original
+file value before stopping its scopes. Evidence and actual results are recorded
+in the [2026-11-25 review](../docs/reviews/2026-11-25-demonstrations.md).
+
+Remaining functional capture tools (run only within an authorized acceptance
+session, with a healthy server and no existing incident/action):
+
+```sh
+python3 scenarios/acceptance_remaining.py --check
+python3 scenarios/acceptance_remaining.py --expected-only
+python3 scenarios/acceptance_remaining.py --io-only --isolated-io --fsync-iops 100 --writer-depth 4 --writer-jobs 1
+```
+
+These are raw captures, not automatic acceptance verdicts: `result.json` keeps
+`passed=false` and the base runner exits unsuccessfully until a separate
+case-specific review establishes the outcome. Preserve that file and save
+reviewed judgments separately. Confirmation/restoration happen only through
+the browser. The I/O fixture limits its own shared parent to 400 MB/s on the
+laptop's NVMe; it does not cap the desktop or database. It records actual
+kernel PSI, io.max and io.stat, then stops its scopes and reverts its slice
+runtime settings. Expected-culprit capture requires an explicit operator
+workload-class assignment for the exact build scope pattern; command-based
+host classification does not establish a group's class.
+
+`scenarios/build_history.py --output PATH` performs real offline agent release
+builds from byte-identical private source copies, with per-build exit/timing
+logs and source hashes. Run it in a bounded transient service (two allowed
+CPUs, low priority, 3 GiB memory, no swap, maximum nine hours); its own workers
+stop after eight hours or when mains disconnects. Exclude fault/acceptance
+capture windows through normal labels. `scenarios/baseline_progress.py
+--output PATH` polls settled eligible build histograms every five minutes;
+its current laptop/service-specific ready threshold is six hours, not wall
+time or generated history. A ready watcher does not itself close C-5: check a
+fresh harmless build and the actual learned class band.
 
 ## Showing it (about 7 minutes)
 

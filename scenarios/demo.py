@@ -194,7 +194,7 @@ class Runner:
         state["power"] = {"mains": mains, "battery_percent": battery}
         return state
 
-    def launch(self, suffix, args):
+    def launch(self, suffix, args, *, properties=(), slice_name=None):
         unit = self.unit + "-" + suffix + ".scope"
         self.units.append(unit)
         log = (self.out / (suffix + ".log")).open("w")
@@ -205,6 +205,8 @@ class Runner:
                 "--scope",
                 "--quiet",
                 "--unit=" + unit,
+                *(["--slice=" + slice_name] if slice_name else []),
+                *["--property=" + item for item in properties],
                 "--",
                 *args,
             ],
