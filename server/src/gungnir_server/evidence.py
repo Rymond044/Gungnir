@@ -44,6 +44,8 @@ class Record:
     value: float | None = None
     preliminary: bool = False
     pressure: Pressure | None = None
+    # Detection-prepared median I/O rate over this record interval.
+    io_activity: float | None = None
 
 
 @dataclass(frozen=True)

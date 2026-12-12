@@ -93,6 +93,7 @@ class Hypothesis:
     harm: bool = True
     # The matched impact that shows it (ADR 0065).
     hurt: tuple[Item, ...] = ()
+    culprit_ambiguous: bool = False
 
     def with_status(self, status: str) -> list[Found]:
         return [f for f in self.found if f.status == status]
@@ -151,11 +152,12 @@ class RuleEngine:
             key=lambda h: (
                 -h.confidence,
                 -h.matched_symptoms,
-                -_culprit_score(h),
+                -_anomaly_score(h),
                 h.cause,
                 h.binding.culprit or "",
             ),
         )
+        shown = _rank_io_culprits(shown)
         # The host's pressure that a culprit's activity explains is the
         # culprit's own waiting: no cause shows harm by it (ADR 0065).
         own = own_waiting(shown, ev.records, self.own_within)
@@ -569,6 +571,8 @@ def as_hypothesis(h: Hypothesis) -> dict:
         "expected": h.expected,
         "harm": h.harm,
         "leading_at": h.leading_at,
+        "culprit_ambiguous": h.culprit_ambiguous,
+        "culprit_activity_bytes_per_s": _culprit_score(h) if _io_activity_known(h) else None,
         "rule": {"source": h.rule.source, "grade": h.rule.grade},
         "symptoms": [
             {
@@ -596,11 +600,103 @@ def _culprit_items(h: Hypothesis) -> list[Item]:
     return [f.item for f in h.with_status(MATCHED) if f.symptom.role == "culprit" and f.item]
 
 
-def _culprit_score(h: Hypothesis) -> float:
-    """How unusual the culprit's matched records are: of two culprits with
-    equal evidence, the more unusual one comes first."""
+def _io_records(h: Hypothesis) -> list[Record]:
+    return [
+        i
+        for i in _culprit_items(h)
+        if isinstance(i, Record) and i.signal in ("cgroup.read_bytes_per_s", "cgroup.write_bytes_per_s")
+    ]
+
+
+def _io_activity_known(h: Hypothesis) -> bool:
+    records = _io_records(h)
+    return bool(records) and all(
+        r.io_activity is not None and math.isfinite(r.io_activity) and r.io_activity >= 0 for r in records
+    )
+
+
+def _rank_io_culprits(shown: list[Hypothesis]) -> list[Hypothesis]:
+    groups: dict[tuple, list[int]] = {}
+    for i, h in enumerate(shown):
+        io = _io_records(h)
+        if io:
+            key = (
+                h.cause,
+                h.binding.device,
+                h.binding.filesystem,
+                h.confidence,
+                h.matched_symptoms,
+                tuple(sorted({r.signal for r in io})),
+            )
+            groups.setdefault(key, []).append(i)
+    for indices in groups.values():
+        pending = list(indices)
+        while pending:
+            component = [pending.pop(0)]
+            for i in list(pending):
+                if any(_same_io_event(shown[i], shown[j]) for j in component):
+                    component.append(i)
+                    pending.remove(i)
+            if len(component) < 2:
+                continue
+            candidates = [shown[i] for i in component]
+            scores = {id(h): _culprit_score(h) for h in candidates}
+            ordered = sorted(candidates, key=lambda h: (-scores[id(h)], h.binding.culprit or ""))
+            for i, h in zip(sorted(component), ordered, strict=True):
+                ambiguous = any(
+                    other.binding.culprit != h.binding.culprit
+                    and (
+                        scores[id(h)] == scores[id(other)]
+                        or not _io_activity_known(h)
+                        or not _io_activity_known(other)
+                    )
+                    for other in candidates
+                )
+                shown[i] = replace(h, culprit_ambiguous=ambiguous)
+    return shown
+
+
+def _same_io_event(a: Hypothesis, b: Hypothesis) -> bool:
+    def impact(h):
+        return {f.item for f in h.with_status(MATCHED) if f.symptom.impact and f.item is not None}
+
+    return _same_event(a, b) or bool(impact(a) & impact(b))
+
+
+def _anomaly_score(h: Hypothesis) -> float:
     scores = [i.score for i in _culprit_items(h) if isinstance(i, Record) and i.score is not None]
     return max(scores, default=0.0)
+
+
+def _culprit_score(h: Hypothesis) -> float:
+    """Use comparable I/O contribution, never a quiet group's relative outlier score."""
+    io = _io_records(h)
+    if io:
+        effects = [f.item for f in h.with_status(MATCHED) if f.symptom.impact and f.item is not None]
+        if not effects:
+            effects = [
+                f.item
+                for f in h.with_status(MATCHED)
+                if f.symptom.role == "device" and isinstance(f.item, Record)
+            ]
+        activity = [
+            r.io_activity
+            for r in io
+            if r.io_activity is not None
+            and math.isfinite(r.io_activity)
+            and r.io_activity >= 0
+            and any(_activity_overlaps(r, effect) for effect in effects)
+        ]
+        return max(activity, default=0.0)
+    return _anomaly_score(h)
+
+
+def _activity_overlaps(record: Record, effect: Item) -> bool:
+    if isinstance(effect, Record):
+        return record.start < (effect.end if effect.end is not None else math.inf) and (
+            effect.start < (record.end if record.end is not None else math.inf)
+        )
+    return record.start <= at(effect) < (record.end if record.end is not None else math.inf)
 
 
 def item_dict(item: Item) -> dict:

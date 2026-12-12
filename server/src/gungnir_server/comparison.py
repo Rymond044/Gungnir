@@ -59,6 +59,7 @@ class Suspect:
     first_seen: float
     last_seen: float
     confidence: float
+    rank: int | None = None
 
 
 @dataclass
@@ -151,7 +152,14 @@ def rank_causes(w: Window, incidents: set[int], suspects: list[Suspect], late: f
     not the later phase's answer."""
     seen = sorted(
         (h for h in suspects if h.incident in incidents and w.start <= h.first_seen <= w.end + late),
-        key=lambda h: -h.confidence,
+        key=lambda h: (
+            -h.confidence,
+            h.rank if h.rank is not None else float("inf"),
+            h.cause,
+            h.culprit or "",
+            h.first_seen,
+            h.incident,
+        ),
     )
     ranked: dict[str, Suspect] = {}
     for h in seen:
@@ -245,9 +253,9 @@ def compare(conn: psycopg.Connection, host: Host, replay_id: int, p: Params) -> 
     }
     scores = {name: score(found, windows, labeled, quiet, ticks, p.step_s) for name, found in alerts.items()}
     suspects = [
-        Suspect(i, cause, culprit or None, a.timestamp(), b.timestamp(), c)
-        for i, cause, culprit, a, b, c in conn.execute(
-            "SELECT h.incident_id, h.cause, h.culprit, h.first_seen, h.last_seen, h.peak_confidence"
+        Suspect(i, cause, culprit or None, a.timestamp(), b.timestamp(), c, rank)
+        for i, cause, culprit, a, b, c, rank in conn.execute(
+            "SELECT h.incident_id, h.cause, h.culprit, h.first_seen, h.last_seen, h.peak_confidence, h.rank"
             " FROM hypotheses h JOIN incidents i ON i.id = h.incident_id WHERE i.replay_id = %s AND h.harm"
             # Withdrawn once its pending symptoms did not come: not the answer.
             " AND h.rank IS NOT NULL",

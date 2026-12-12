@@ -194,7 +194,7 @@ def test_a_culprit_is_named_only_by_its_own_evidence(gate):
     assert h.binding.culprit == WRITER
 
 
-def test_of_equal_hypotheses_the_more_unusual_culprit_comes_first(engine):
+def test_equal_io_hypotheses_without_activity_context_remain_ambiguous(engine):
     other = f"{APPS}/app-rsync.scope"
     seen = copy()
     seen[0] = dataclasses.replace(seen[0], score=2.0)
@@ -202,7 +202,8 @@ def test_of_equal_hypotheses_the_more_unusual_culprit_comes_first(engine):
         ev(*seen, dataclasses.replace(rec("cgroup.write_bytes_per_s", other, 100), score=9.0))
     )
     writers = [h.binding.culprit for h in d.hypotheses if h.cause == "bulk_sequential_writer"]
-    assert writers == [other, WRITER]
+    assert writers == [WRITER, other]
+    assert all(h.culprit_ambiguous for h in d.hypotheses if h.cause == "bulk_sequential_writer")
 
 
 def test_contradicting_evidence_rules_a_cause_out(engine):

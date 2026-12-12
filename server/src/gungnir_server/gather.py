@@ -125,6 +125,9 @@ def _records(conn, host, early, until, replay_id, known) -> tuple[list[Record], 
             cls,
             value,
             bool((basis or {}).get("preliminary")),
+            io_activity=(context or {}).get(signal)
+            if signal in ("cgroup.read_bytes_per_s", "cgroup.write_bytes_per_s")
+            else None,
         )
         records.append(record)
         if observations_tracked:

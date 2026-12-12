@@ -39,15 +39,17 @@ from gungnir_server.telemetry import RAW_SAMPLES
 LIVE_START = timedelta(minutes=1)
 
 # Medians of the context signals of a record's entity over its interval,
-# up to `until` while it is open. Only disks have context signals so far.
+# up to `until` while it is open. I/O activity uses its own series; no extra
+# collector, baseline or database column is needed.
 CONTEXT_SQL = (
     "UPDATE anomalies a SET context = c.context FROM ("
     " SELECT a.id, jsonb_object_agg(cs.signal, m.median) AS context"
     " FROM anomalies a JOIN series s ON s.id = a.series_id"
-    " JOIN series cs ON cs.host_id = s.host_id AND cs.entity = s.entity AND cs.signal = ANY(%(signals)s)"
+    " JOIN series cs ON cs.host_id = s.host_id AND cs.entity = s.entity AND (cs.signal = ANY(%(signals)s)"
+    " OR (cs.id = s.id AND s.signal = ANY(%(io_signals)s)))"
     " CROSS JOIN LATERAL (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY r.value) AS median"
     f"  FROM {RAW_SAMPLES} r WHERE r.series_id = cs.id"
-    "  AND r.ts >= a.started_at AND r.ts <= coalesce(a.ended_at, %(until)s)) m"
+    "  AND r.ts >= a.started_at AND r.ts <= least(coalesce(a.ended_at, %(until)s), %(until)s)) m"
     " WHERE a.id = ANY(%(ids)s) AND m.median IS NOT NULL GROUP BY a.id"
     ") c WHERE a.id = c.id"
 )
@@ -241,7 +243,12 @@ class Runner:
         if touched:
             self.conn.execute(
                 CONTEXT_SQL,
-                {"signals": list(frame.CONTEXT_SIGNALS), "ids": touched, "until": frame.from_ms(until_ms)},
+                {
+                    "signals": list(frame.CONTEXT_SIGNALS),
+                    "io_signals": ["cgroup.read_bytes_per_s", "cgroup.write_bytes_per_s"],
+                    "ids": touched,
+                    "until": frame.from_ms(until_ms),
+                },
             )
             slices.attach(self.conn, self.host.id, touched, frame.from_ms(until_ms))
         return written
